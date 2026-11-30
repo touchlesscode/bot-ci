@@ -11,10 +11,12 @@
  * then it submits one review as clanker-in-chief: request changes on a block, a comment when it couldn't review, and on
  * a pass a comment, or an approval only when the relay dispatched the run for a beta-enabled pr (SECOND_LOOK_BETA_ENABLED,
  * reviewEventOf.ts), with the new findings that sit on the diff as inline comments. a pass also dismisses its own earlier
- * change requests on the pr (dismissOwnChangeRequests.ts), since a comment review never lifts one. then one sticky pr comment, and it
- * closes the pr's check with the outcome: outside the beta scope informational (green on a pass, neutral otherwise,
- * never red), on a beta-enabled pr green on a pass and red otherwise. it never runs pr code. exits 1 only when it
- * crashes before closing the check, so the workflow's wrap-up closes it instead.
+ * change requests on the pr (dismissOwnChangeRequests.ts), since a comment review never lifts one. an approval or a change
+ * request carries the whole summary in its own body and posts no pr comment; every other outcome (a comment review, a run
+ * that couldn't review, a review github refused) gets one sticky pr comment. it closes the pr's check with the outcome:
+ * outside the beta scope informational (green on a pass, neutral otherwise, never red), on a beta-enabled pr green on a
+ * pass and red otherwise. it never runs pr code. exits 1 only when it crashes before closing the check, so the
+ * workflow's wrap-up closes it instead.
  *
  *   node synthesize.ts   (in the workflow, cwd = the pr's repo checked out at its base, with the head fetched)
  *
@@ -38,6 +40,7 @@
  * reviewer's or a tester's, is an outage: the comment says plainly what didn't happen, the check closes red when the
  * reviewer refused, and the job exits 1 so the run is red too (Wrap Up then sees the comment and doesn't reply again).
  */
+import { summaryCarriedByReviewOf } from "./summaryCarriedByReviewOf.ts"
 import { execFileSync } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -63,7 +66,7 @@ import { ledgerOf, nextLedgerOf } from "./ledgerOf.ts"
 import { lineFingerprintOf } from "./lineFingerprint.ts"
 import { openThreadsOf } from "./openThreadsOf.ts"
 import { settledSpotsOf } from "./settledSpotsOf.ts"
-import { stickyCommentOf } from "./stickyCommentOf.ts"
+import { summaryCarrierOf } from "./summaryCarrierOf.ts"
 import { harnessOf } from "./harnessOf.ts"
 import { inlineCommentsOf } from "./inlineCommentsOf.ts"
 import { headlineOf } from "./headlineOf.ts"
@@ -98,7 +101,7 @@ import { tierGatedVerdictOf } from "./tierGatedVerdictOf.ts"
 import { tierOverrideOf } from "./tierOverrideOf.ts"
 import { tierRestrictedAuthors } from "./riskTiers.ts"
 import { targetOf } from "./targetOf.ts"
-import type { Family, Verdict } from "./types.ts"
+import type { Family, Finding, Verdict } from "./types.ts"
 import { verdictOf } from "./verdictOf.ts"
 import { standingLinesOf, withoutRepeatsOf } from "./withoutRepeatsOf.ts"
 
@@ -228,12 +231,13 @@ const main = async () => {
     })
   const open: EarlierThread[] = openThreadsOf({ conversation, author })
   const threads = [...open, ...answeredThreadsOf({ conversation, author, after: open.length })]
-  // the sticky comment keeps its first date, so it's found by paging every comment, not among the latest 100
-  const sticky = await stickyCommentOf({ token: postToken, repository, number: pull.number, marker: commentMarker, author }).catch((failure: Error) => {
-    console.log(`::warning title=Second Look::couldn't read the last summary comment, so its summary-only findings aren't in the review: ${failure.message}`)
+  // the last summary is the newest of the sticky comment and an approval's or change request's review body; the sticky
+  // comment keeps its first date, so it's found by paging every comment, not among the latest 100
+  const carrier = await summaryCarrierOf({ token: postToken, repository, number: pull.number, authors: [author] }).catch((failure: Error) => {
+    console.log(`::warning title=Second Look::couldn't read the last summary, so its summary-only findings aren't in the review: ${failure.message}`)
     return undefined
   })
-  const ledger = ledgerOf(sticky?.body ?? undefined)
+  const ledger = ledgerOf(carrier?.body)
   const ownResolved = conversation.threads.filter((thread) => thread.resolved && thread.comments[0]?.author === author).map((thread) => thread.path)
   const headFiles = writeHeadFiles({ head: pull.head.sha, paths: [...threads.map((thread) => thread.path), ...ownResolved], directory: join(inputs, "head") })
   const fingerprintAt = (path: string, line: number) => {
@@ -281,16 +285,28 @@ const main = async () => {
   if (leftOpen.length) console.log(`resolved ${leftOpen.length} thread(s) an earlier run called fixed: ${leftOpen.map((thread) => thread.comments[0]?.url ?? thread.id).join(", ")}`)
   const event = reviewEventOf({ verdict, betaEnabled })
   const headline = !verdict && outage ? "**Second Look: did not review**" : headlineOf({ verdict, open: stillOpenOf(followUps).length + standing.length, betaEnabled })
-  const reviewBody = reviewBodyOf({
+  const commentReviewBody = reviewBodyOf({
     headline,
     summary: verdict ? [threadKeysLinkedOf(threads)(verdict.summary), ...(standing.length ? ["", ...standingLinesOf(standing)] : [])].join("\n") : outage ? outageLeadOf(outage) : error ? `Couldn't review: ${error}` : undefined,
     reviewer,
     readRepo: verdict?.readRepo,
   })
   if (verdict?.readRepo === false) warn(`the ${cliNameOf(reviewer)} reviewer couldn't read the repo, so it reviewed from the diff alone`)
+  const freshFindings = new Set(fresh.map(({ finding }) => finding))
+  const inThreads = new Set(onThread.map(({ finding }) => finding))
+  // an approval or a change request is the one place the summary goes: the review's body. the findings it puts on the diff
+  // (and the repeats that already have a thread) stay out of the body; the rest, the tiers, testing and architecture ride in it
+  const inReview = event !== "COMMENT"
+  // built against the summary it replaces, so the ledger always carries on from what's actually there
+  // the reviewed head rides along for the next run's diff; a run without a verdict keeps the last one
+  const summaryOf = ({ onDiff, reviewUrl, threaded }: { onDiff: ReadonlySet<Finding>; reviewUrl?: string; threaded?: ReadonlySet<Finding> }) => {
+    const summaryOnly = verdict ? verdict.findings.filter((finding) => !onDiff.has(finding) && !inThreads.has(finding)) : []
+    return commentBodyOf({ verdict, error, reports, reviewer, reviewerModel: modelOf(reviewer), harness, headSha: pull.head.sha, scopeReason: betaEnabled ? "in Second Look's scope" : process.env.SECOND_LOOK_REQUESTED_BY ? `requested by @${process.env.SECOND_LOOK_REQUESTED_BY}` : "requested", onDiff, threaded, reviewUrl, followUps, betaEnabled, overriddenBy, standing, ledger: nextLedgerOf({ earlier: ledger, findings: summaryOnly, sha: pull.head.sha }), outage, reviewerUsage, plan: incremental !== undefined ? plan : { ...plan, review: "full" }, reviewed: verdict ? { sha: pull.head.sha, tier: verdict.tier } : lastReviewOf(carrier?.body), runId: process.env.GITHUB_RUN_ID })
+  }
+  const reviewBody = inReview ? summaryOf({ onDiff: freshFindings, threaded: new Set([...freshFindings, ...inThreads]) }) : commentReviewBody
   const posted = await postReview({ token: postToken, repository, number: pull.number, commitId: pull.head.sha, event, comments: fresh.map(({ comment }) => comment), body: reviewBody })
     .catch((failure: Error) => {
-      warn(`couldn't post the review, the summary has every finding: ${failure.message}`)
+      warn(`couldn't post the review, the summary comment has every finding: ${failure.message}`)
       return null
     })
   if (posted !== null && event !== "COMMENT" && posted?.event !== event) warn(`GitHub wouldn't let @${author} ${event === "REQUEST_CHANGES" ? "request changes" : "approve"} on this PR (its own?), so the review only comments`)
@@ -302,16 +318,13 @@ const main = async () => {
       .then((ids) => ids.length && console.log(`lifted the earlier change request: ${ids.join(", ")}`))
       .catch((failure: Error) => warn(failure.message))
   }
-  const onDiff = new Set(reviewUrl ? fresh.map(({ finding }) => finding) : [])
-  const inThreads = new Set(onThread.map(({ finding }) => finding))
-  const summaryOnly = verdict ? verdict.findings.filter((finding) => !onDiff.has(finding) && !inThreads.has(finding)) : []
-  // built against the comment it replaces, so the ledger always carries on from what's actually there
-  // the reviewed head rides along for the next run's diff; a run without a verdict keeps the last one
-  const bodyFor = (existing: string | undefined) => commentBodyOf({ verdict, error, reports, reviewer, reviewerModel: modelOf(reviewer), harness, headSha: pull.head.sha, scopeReason: betaEnabled ? "in Second Look's scope" : process.env.SECOND_LOOK_REQUESTED_BY ? `requested by @${process.env.SECOND_LOOK_REQUESTED_BY}` : "requested", onDiff, reviewUrl, followUps, betaEnabled, overriddenBy, standing, ledger: nextLedgerOf({ earlier: ledgerOf(existing), findings: summaryOnly, sha: pull.head.sha }), outage, reviewerUsage, plan: incremental !== undefined ? plan : { ...plan, review: "full" }, reviewed: verdict ? { sha: pull.head.sha, tier: verdict.tier } : lastReviewOf(existing), runId: process.env.GITHUB_RUN_ID })
-  const body = bodyFor(sticky?.body ?? undefined)
+  // the review's own body is the summary when it carried it (even one github turned into a comment); otherwise, and when
+  // the review wasn't posted, the sticky comment is
+  const carriedByReview = summaryCarriedByReviewOf({ event, posted })
+  const body = carriedByReview ? reviewBody : summaryOf({ onDiff: reviewUrl ? freshFindings : new Set(), reviewUrl })
   console.log(body)
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${body}\n\n**Reviewer:** ${cliNameOf(reviewer)} ${modelOf(reviewer)}, cost ${costTextOf(reviewerUsage)}\n`)
-  const commentUrl = await postStickyComment({ token: postToken, repository, number: pull.number, body: bodyFor, marker: commentMarker, author })
+  const commentUrl = carriedByReview ? reviewUrl : await postStickyComment({ token: postToken, repository, number: pull.number, body, marker: commentMarker, author })
     .then((url) => {
       console.log(`second look comment: ${url}`)
       return url

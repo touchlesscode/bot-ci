@@ -1,9 +1,8 @@
 import { readFileSync } from "node:fs"
-import { commentMarker } from "./commentBodyOf.ts"
-import { issueCommentsOf } from "./issueCommentsOf.ts"
 import { appLogin, posterLogin } from "./reviewerLogins.ts"
 import { lastReviewOf, planSettingsOf, reviewPlanOf, type Comparison } from "./reviewPlanOf.ts"
 import { tierRestrictedAuthors } from "./riskTiers.ts"
+import { summaryCarrierOf } from "./summaryCarrierOf.ts"
 import type { PullRequest, ReviewPlan } from "./types.ts"
 
 const maxFilePages = 10
@@ -39,9 +38,10 @@ export const comparisonOf = async (get: Get, repository: string, base: string, h
 }
 
 /**
- * the run's plan (reviewPlanOf.ts), read through github's api: the pr's files, second look's own summary comment (only
- * clanker-in-chief's or the App's count, so nobody else can plant a "last reviewed" head) and the comparison. a read that
- * fails makes the plan more conservative (a full review, the configured model), never a skip it can't justify
+ * the run's plan (reviewPlanOf.ts), read through github's api: the pr's files, second look's own last summary (its sticky
+ * comment or an approval's or change request's review body; only clanker-in-chief's or the App's count, so nobody else
+ * can plant a "last reviewed" head) and the comparison. a read that fails makes the plan more conservative (a full
+ * review, the configured model), never a skip it can't justify
  */
 export const fetchReviewPlan = async ({ get, token, repository, pull, environment = process.env, fetchImpl = fetch }: {
   get: Get
@@ -53,9 +53,8 @@ export const fetchReviewPlan = async ({ get, token, repository, pull, environmen
 }): Promise<ReviewPlan> => {
   const settings = planSettingsOf(environment)
   const paths = await pullPathsOf(get, repository, pull.number).catch(() => undefined)
-  const comments = await issueCommentsOf({ token, repository, number: pull.number, fetchImpl }).catch(() => [])
-  const sticky = comments.filter((comment) => comment.body?.includes(commentMarker) && [posterLogin, appLogin].includes(comment.user?.login ?? "")).at(-1)
-  const last = lastReviewOf(sticky?.body)
+  const carrier = await summaryCarrierOf({ token, repository, number: pull.number, authors: [posterLogin, appLogin], fetchImpl }).catch(() => undefined)
+  const last = lastReviewOf(carrier?.body)
   const comparison = settings.incremental && last && last.sha !== pull.head.sha ? await comparisonOf(get, repository, last.sha, pull.head.sha) : undefined
   const restricted = tierRestrictedAuthors.some((login) => login.toLowerCase() === (pull.user?.login ?? "").toLowerCase())
   return reviewPlanOf({ settings, repository, pull, paths, last, comparison, restricted })

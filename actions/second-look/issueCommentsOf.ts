@@ -1,5 +1,5 @@
 /** the slice of a github issue comment second look reads */
-export type IssueComment = { id: number; body?: string | null; user?: { login?: string } | null }
+export type IssueComment = { id: number; body?: string | null; user?: { login?: string } | null; html_url?: string; created_at?: string; updated_at?: string }
 
 /** every comment on a pr's conversation (issue comments), oldest first, 100 a page */
 export const issueCommentsOf = async ({ token, repository, number, fetchImpl = fetch }: {

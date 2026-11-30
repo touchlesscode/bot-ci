@@ -22,7 +22,6 @@ import { answerPromptOf } from "./answerPrompt.ts"
 import { answerReplyOf, noAnswerReplyOf } from "./answerReplyOf.ts"
 import { childEnvironmentOf } from "./childEnvironmentOf.ts"
 import { cliCommandOf, defaultModels } from "./cliCommandOf.ts"
-import { commentMarker } from "./commentBodyOf.ts"
 import { finalMessageOf } from "./finalMessageOf.ts"
 import { cappedDiffOf, gitDiffOf } from "./gitDiffOf.ts"
 import { harnessOf } from "./harnessOf.ts"
@@ -35,6 +34,7 @@ import { appLogin, posterLogin } from "./reviewerLogins.ts"
 import { reviewerFamilyOf } from "./reviewerFamilyOf.ts"
 import { runCli } from "./runCli.ts"
 import { answerSchema } from "./schemas.ts"
+import { summaryCarrierOf } from "./summaryCarrierOf.ts"
 import { targetOf } from "./targetOf.ts"
 import type { Family } from "./types.ts"
 import { writeHeadFiles } from "./writeHeadFiles.ts"
@@ -97,7 +97,7 @@ const main = async () => {
   const headDirectory = join(inputs, "head")
   writeHeadFiles({ head: pull.head.sha, paths: [...(question.path ? [question.path] : []), ...changedPaths].slice(0, maxHeadFiles), directory: headDirectory })
   const capped = cappedDiffOf(diff, maxPromptDiffChars)
-  const summary = conversation.filter((comment) => comment.user?.login === author && (comment.body ?? "").includes(commentMarker)).at(-1)?.body ?? ""
+  const summary = (await summaryCarrierOf({ token: appToken, repository, number: pull.number, authors: [author] }).catch(() => undefined))?.body ?? ""
   const contextPath = join(process.env.SECOND_LOOK_CONTEXT_DIRECTORY || join(inputs, "context"), "context.md")
   const family = reviewerFamilyOf(harnessOf(pull.body), { anthropic: Boolean(keyOf("anthropic")), openai: Boolean(keyOf("openai")) })
   const prompt = answerPromptOf({ repository, pull, reviewer: family, question, diff: capped.text, truncated: capped.truncated, diffPath, headDirectory, summary, context: existsSync(contextPath) ? readFileSync(contextPath, "utf8") : "" })
