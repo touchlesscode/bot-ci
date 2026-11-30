@@ -1,8 +1,8 @@
-/** what one Second Look run cost, read off the summary comment it left on the pr (never a token, only dollars) */
+/** what one Second Look run cost, read off the summary it left on the pr, in its sticky comment or an approval's or change request's review body (never a token, only dollars) */
 export type RunCost = { runId: string; headSha: string; model: string; tier?: string; costUsd: number }
 
 /**
- * a run's cost from second look's summary comment (commentBodyOf.ts): the run's id from its hidden marker, and from the
+ * a run's cost from second look's summary (commentBodyOf.ts): the run's id from its hidden marker, and from the
  * small print the head, the reviewer's model, the reviewer's dollars and the Anthropic testers' dollars, added up; the
  * risk tier from its line. a codex reviewer or tester reports tokens, not dollars, and counts for nothing here.
  * `undefined` when the comment is not a run's (no run id) or names no dollars at all. pure

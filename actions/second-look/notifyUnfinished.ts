@@ -13,13 +13,15 @@
  * GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID.
  */
 import { runMarkerOf } from "./commentBodyOf.ts"
+import { pullReviewsOf } from "./summaryCarrierOf.ts"
 import { unfinishedReplyOf } from "./unfinishedReplyOf.ts"
 
 /**
- * whether this run's reviewer already told the pr why it ended (its summary comment carries `runMarkerOf(runId)`): a
- * provider outage fails the reviewer job on purpose, after saying so, and Wrap Up shouldn't add a vaguer second reply.
- * only comments touched in the last `withinMs` are read (github's `since`), so the sticky comment edited by this run is
- * found without paging a long pr. a read that fails answers false, so the pr is told at least once
+ * whether this run's reviewer already told the pr why it ended (its summary carries `runMarkerOf(runId)`, in its sticky
+ * comment or, for an approval or a change request, in its review's body): a provider outage fails the reviewer job on
+ * purpose, after saying so, and Wrap Up shouldn't add a vaguer second reply. only comments touched in the last
+ * `withinMs` are read (github's `since`), so the sticky comment edited by this run is found without paging a long pr;
+ * the reviews have no such filter, so every one is read. a read that fails answers false, so the pr is told at least once
  */
 export const alreadyToldOf = async ({ token, repository, number, runId, now = Date.now(), withinMs = 3 * 60 * 60_000, fetchImpl = fetch }: {
   token: string
@@ -35,7 +37,9 @@ export const alreadyToldOf = async ({ token, repository, number, runId, now = Da
   const response = await fetchImpl(`https://api.github.com/repos/${repository}/issues/${number}/comments?since=${encodeURIComponent(since)}&per_page=100`, { headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json" } }).catch(() => undefined)
   if (!response?.ok) return false
   const comments = (await response.json().catch(() => [])) as { body?: string | null }[]
-  return Array.isArray(comments) && comments.some((comment) => comment.body?.includes(runMarkerOf(runId)))
+  if (Array.isArray(comments) && comments.some((comment) => comment.body?.includes(runMarkerOf(runId)))) return true
+  const reviews = await pullReviewsOf({ token, repository, number, fetchImpl }).catch(() => [])
+  return reviews.some((review) => review.body?.includes(runMarkerOf(runId)))
 }
 
 /**

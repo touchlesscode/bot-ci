@@ -5,6 +5,7 @@ import { headlineOf } from "./headlineOf.ts"
 import { labelOf } from "./labelOf.ts"
 import { ledgerCommentOf } from "./ledgerOf.ts"
 import { providerErrorLineOf } from "./providerErrorOf.ts"
+import { diffOnlyMark } from "./reviewBodyOf.ts"
 import { reviewedMarkerOf, type LastReview } from "./reviewPlanOf.ts"
 import { threadKeysLinkedOf } from "./threadKeysLinkedOf.ts"
 import type { AgentReport, Family, Finding, Harness, LedgerEntry, ProviderError, ReviewPlan, Verdict } from "./types.ts"
@@ -88,14 +89,15 @@ const reportSectionOf = (report: AgentReport) => {
  * on the diff, in the review at `reviewUrl`) and links to the earlier threads (`followUps`) that are fixed or still
  * open. the ticket fit and testing, each tester's steps and the intended architecture sit collapsed below.
  * `error` replaces the summary when the main reviewer didn't answer. `betaEnabled` is whether a pass is an approval.
- * the risk tier follows the findings and threads, with the tech lead who overrode its gate (`overriddenBy`) when one did.
+ * `threaded` makes this the review's own body (an approval or a change request carries everything, with no comment beside
+ * it): the findings in it already have an inline thread there, so they are left out here. the risk tier follows the findings and threads, with the tech lead who overrode its gate (`overriddenBy`) when one did.
  * `ledger` (ledgerOf.ts) rides along hidden, so the next run knows the findings that only this comment carried.
  * `outage` is the reviewer's provider refusing (then the comment says plainly no review happened); a tester's refusal
  * shows as a "Not tested" line. `reviewerUsage` puts the reviewer's own cost in the footer next to the tester's, `plan`
  * says when this was a re-review of the changes since an earlier head, or the testers were skipped. `reviewed` (the
  * head this run reviewed, or the one carried over from the last comment) and `runId` ride along hidden
  */
-export const commentBodyOf = ({ verdict, error, reports, reviewer, reviewerModel, harness, headSha, scopeReason, onDiff = new Set(), reviewUrl, followUps = [], betaEnabled = false, overriddenBy, ledger = [], standing = [], outage, reviewerUsage, plan, reviewed, runId }: {
+export const commentBodyOf = ({ verdict, error, reports, reviewer, reviewerModel, harness, headSha, scopeReason, onDiff = new Set(), threaded, reviewUrl, followUps = [], betaEnabled = false, overriddenBy, ledger = [], standing = [], outage, reviewerUsage, plan, reviewed, runId }: {
   verdict?: Verdict
   error?: string
   reports: AgentReport[]
@@ -105,6 +107,8 @@ export const commentBodyOf = ({ verdict, error, reports, reviewer, reviewerModel
   headSha: string
   scopeReason: string
   onDiff?: ReadonlySet<Finding>
+  /** the findings that have an inline thread in the review this body belongs to; given only for the review's own body, which then leaves them out */
+  threaded?: ReadonlySet<Finding>
   reviewUrl?: string
   followUps?: ThreadOutcome[]
   betaEnabled?: boolean
@@ -120,6 +124,7 @@ export const commentBodyOf = ({ verdict, error, reports, reviewer, reviewerModel
 }) => {
   const cost = reports.reduce((total, report) => total + (report.costUsd ?? 0), 0)
   const linked = threadKeysLinkedOf(followUps.map(({ thread }) => thread))
+  const listed = (verdict?.findings ?? []).filter((finding) => !threaded?.has(finding))
   const untested = reports.filter((report) => report.providerError)
   const scopeNotes = [
     ...(verdict && plan?.review === "incremental" && plan.since ? [`re-review of the changes since ${plan.since.slice(0, 7)}`] : []),
@@ -131,7 +136,7 @@ export const commentBodyOf = ({ verdict, error, reports, reviewer, reviewerModel
     "",
     verdict ? linked(verdict.summary) : outage ? outageLeadOf(outage) : `The main reviewer didn't answer: ${error ?? "unknown error"}. The testers' reports are below.`,
     ...(untested.length ? ["", ...untested.map((report) => `**Not tested:** ${providerErrorLineOf(report.providerError!)}, so the ${familyName[report.family]} tester didn't run.`)] : []),
-    ...(verdict?.findings.length ? ["", ...verdict.findings.map(findingLineOf(onDiff, linked, reviewUrl))] : []),
+    ...(listed.length ? ["", ...listed.map(findingLineOf(onDiff, linked, reviewUrl))] : []),
     ...(standing.length ? ["", ...standingLinesOf(standing)] : []),
     ...followUpLinesOf(followUps),
     ...(verdict ? ["", `**Risk tier ${verdict.tier}:** ${linked(verdict.tierReason)}${overriddenBy ? ` · overridden by @${overriddenBy}` : ""}`] : []),
@@ -140,7 +145,7 @@ export const commentBodyOf = ({ verdict, error, reports, reviewer, reviewerModel
     ...reports.flatMap(reportSectionOf),
     ...(verdict ? detailsOf("Intended architecture, as read from the docs", verdict.intendedArchitecture.map((line) => `- ${line}`)) : []),
     "",
-    `<sub>Reviewed via ${cliNameOf(reviewer)} (${reviewerModel})${harness ? ` · PR by ${cliNameOf(harness)}` : ""} · head ${headSha.slice(0, 7)} · ${scopeReason}${scopeNotes.length ? ` · ${scopeNotes.join(" · ")}` : ""}${reviewerUsage ? ` · reviewer cost ${costTextOf(reviewerUsage)}` : ""}${cost ? ` · Anthropic tester cost $${cost.toFixed(2)}` : ""}</sub>`,
+    `<sub>Reviewed via ${cliNameOf(reviewer)} (${reviewerModel})${harness ? ` · PR by ${cliNameOf(harness)}` : ""} · head ${headSha.slice(0, 7)} · ${scopeReason}${scopeNotes.length ? ` · ${scopeNotes.join(" · ")}` : ""}${verdict?.readRepo === false ? ` · ${diffOnlyMark}` : ""}${reviewerUsage ? ` · reviewer cost ${costTextOf(reviewerUsage)}` : ""}${cost ? ` · Anthropic tester cost $${cost.toFixed(2)}` : ""}</sub>`,
   ]
   const body = lines.join("\n").replace(/\n{3,}/g, "\n\n")
   // the ledger goes last, after the collapsed sections (readers that drop those drop it too), and the cut leaves room for it
