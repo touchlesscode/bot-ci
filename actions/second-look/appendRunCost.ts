@@ -3,7 +3,7 @@ import { dirname, join } from "node:path"
 import { homedir } from "node:os"
 import type { RunCost } from "./runCostOf.ts"
 
-/** where one line per Second Look run is kept for the usage dashboard: the box's shared data dir (what scripts/lib/dataDirOf.ts says, restated here because bot-ci-sync publishes this folder without scripts/lib; the telemetry reader imports this one, and runCost.test.ts checks they agree) */
+/** where one line per Second Look run is kept for the usage dashboard: the box's shared data dir (what platform/runtime/src/dataDirOf.ts says, restated here because bot-ci-sync publishes this folder without platform/; the telemetry reader imports this one, and runCost.test.ts checks they agree) */
 export const runCostLedgerPath = (environment: NodeJS.ProcessEnv = process.env) => join(environment.TOUCHLESS_DATA_DIR?.trim() || join(homedir(), ".local", "share", "touchlessbot"), "second-look", "ledger.jsonl")
 
 /** one line of that ledger: when it was written, which pr and head, the tier, the model and the dollars. no tokens, no secrets */
