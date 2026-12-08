@@ -1,3 +1,4 @@
+import { isReviewPolicyPath } from "./rulesOf.ts"
 import { changedLinesOf } from "./changedLinesOf.ts"
 import { isOff, spendSettings, switchOf } from "./spendSettings.ts"
 import type { PullRequest, ReviewPlan } from "./types.ts"
@@ -37,7 +38,7 @@ export const planSettingsOf = (environment: NodeJS.ProcessEnv = process.env, def
  * other markdown isn't: in touchless-bot a SKILL.md or AGENTS.md is what a bot runs, `.github/second-look/rules.md`
  * steers this reviewer, and a package's README ships with the package
  */
-export const isDocsPath = (path: string) => /^docs\//i.test(path) || /^(README|CHANGELOG)(\.[\w-]+)?\.(md|mdx|txt|rst)$/i.test(path)
+export const isDocsPath = (path: string) => (/^docs\//i.test(path) && !isReviewPolicyPath(path) && !/(^|\/)AGENTS\.md$/i.test(path)) || /^(README|CHANGELOG)(\.[\w-]+)?\.(md|mdx|txt|rst)$/i.test(path)
 
 const codeExtensions = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|sh|bash|zsh|go|rs|java|kt|kts|swift|rb|php|cs|sql|css|scss|sass|less|html|vue|svelte|astro|graphql|gql|prisma)$/i
 const codeFiles = /(^|\/)(package\.json|Dockerfile|Makefile)$/

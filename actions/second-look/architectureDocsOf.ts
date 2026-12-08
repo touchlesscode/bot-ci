@@ -2,7 +2,7 @@ import { dirname, posix } from "node:path"
 import type { RepoSnapshot } from "./types.ts"
 
 const rootDoc = /^(readme|architecture|agents|claude|contributing)(\.(md|mdx|markdown|txt|rst))?$/i
-const nearDoc = /^(readme(\.(md|mdx|markdown|txt|rst))?|agents\.md|claude\.md|project\.json)$/i
+const nearDoc = /^(readme(\.(md|mdx|markdown|txt|rst))?|architecture\.(md|mdx)|agents\.md|claude\.md|project\.json)$/i
 const treeDoc = /\.(md|mdx|mdc)$/i
 const docTrees = ["docs", "doc", "architecture", "adr", ".cursor/rules"]
 const skippedDirectories = new Set(["node_modules", ".git", "dist", "build", ".next", ".nx", "coverage", "assets"])
@@ -35,6 +35,7 @@ export const architectureDocsOf = ({ repo, changedPaths, limit = 60 }: { repo: R
   const root = repo.listDirectory(".").filter((name) => rootDoc.test(name) && !repo.isDirectory(name))
   const directories = [...new Set(changedPaths.flatMap(ancestorsOf))].sort((left, right) => right.split("/").length - left.split("/").length || left.localeCompare(right))
   const near = directories.flatMap((directory) => repo.listDirectory(directory).filter((name) => nearDoc.test(name)).map((name) => posix.join(directory, name)))
+  const localTrees = directories.flatMap((directory) => docTrees.flatMap((tree) => treeDocsOf(repo, posix.join(directory, tree))))
   const trees = docTrees.flatMap((directory) => treeDocsOf(repo, directory))
-  return [...new Set([...root, ...near, ...trees])].slice(0, limit)
+  return [...new Set([...root, ...near, ...localTrees, ...trees])].slice(0, limit)
 }

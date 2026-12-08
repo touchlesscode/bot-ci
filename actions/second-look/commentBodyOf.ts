@@ -1,3 +1,4 @@
+import { policyRationaleMarker, policyRationaleQuestion } from "./policyRationale.ts"
 import { cliNameOf } from "./cliNameOf.ts"
 import { firstSentenceOf } from "./firstSentenceOf.ts"
 import { stillOpenOf, type ThreadOutcome } from "./followUpThreads.ts"
@@ -97,7 +98,7 @@ const reportSectionOf = (report: AgentReport) => {
  * says when this was a re-review of the changes since an earlier head, or the testers were skipped. `reviewed` (the
  * head this run reviewed, or the one carried over from the last comment) and `runId` ride along hidden
  */
-export const commentBodyOf = ({ verdict, error, reports, reviewer, reviewerModel, harness, headSha, scopeReason, onDiff = new Set(), threaded, reviewUrl, followUps = [], betaEnabled = false, overriddenBy, ledger = [], standing = [], outage, reviewerUsage, plan, reviewed, runId }: {
+export const commentBodyOf = ({ verdict, error, reports, reviewer, reviewerModel, harness, headSha, scopeReason, onDiff = new Set(), threaded, reviewUrl, followUps = [], betaEnabled = false, overriddenBy, ledger = [], standing = [], outage, reviewerUsage, plan, reviewed, runId, rationaleAsked = false }: {
   verdict?: Verdict
   error?: string
   reports: AgentReport[]
@@ -120,6 +121,7 @@ export const commentBodyOf = ({ verdict, error, reports, reviewer, reviewerModel
   reviewerUsage?: AgentUsage
   plan?: ReviewPlan
   reviewed?: LastReview
+  rationaleAsked?: boolean
   runId?: string
 }) => {
   const cost = reports.reduce((total, report) => total + (report.costUsd ?? 0), 0)
@@ -149,7 +151,7 @@ export const commentBodyOf = ({ verdict, error, reports, reviewer, reviewerModel
   ]
   const body = lines.join("\n").replace(/\n{3,}/g, "\n\n")
   // the ledger goes last, after the collapsed sections (readers that drop those drop it too), and the cut leaves room for it
-  const hidden = [ledger.length ? ledgerCommentOf(ledger) : "", reviewed ? reviewedMarkerOf(reviewed) : "", runId ? runMarkerOf(runId) : ""].filter(Boolean).map((line) => `\n${line}`).join("")
+  const hidden = [rationaleAsked || verdict?.summary.includes(policyRationaleQuestion) ? policyRationaleMarker : "", ledger.length ? ledgerCommentOf(ledger) : "", reviewed ? reviewedMarkerOf(reviewed) : "", runId ? runMarkerOf(runId) : ""].filter(Boolean).map((line) => `\n${line}`).join("")
   const room = maxChars - hidden.length
   return `${body.length > room ? `${body.slice(0, room)}\n\n_…cut to fit a GitHub comment._` : body}${hidden}`
 }

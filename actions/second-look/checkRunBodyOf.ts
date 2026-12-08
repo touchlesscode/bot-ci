@@ -19,7 +19,7 @@ export const checkStartOf = ({ headSha, detailsUrl, requestedBy, betaEnabled = f
   ...(betaEnabled ? { external_id: betaExternalId } : {}),
   output: {
     title: betaEnabled ? "Reviewing (in Second Look's scope)" : "Reviewing",
-    summary: `${requestedBy ? `Requested by @${requestedBy}. ` : ""}An OpenAI and an Anthropic tester try the PR's test plan by hand (on its previews, canary packages or a sandbox build), then a main reviewer checks the change against its ticket and the repo's docs. The review lands on the PR in about 20-30 minutes.${betaEnabled ? " This PR is in Second Look's scope, so the review approves or requests changes and this check goes green or red. A person still approves the merge." : ""}`,
+    summary: `${requestedBy ? `Requested by @${requestedBy}. ` : ""}An OpenAI and an Anthropic tester try the PR's test plan by hand (on its previews, canary packages or a sandbox build), then a main reviewer checks the change against its ticket and the repo's docs. The review lands on the PR in about 20-30 minutes.${betaEnabled ? " This PR is in Second Look's scope, so the review approves or requests changes and this check goes green or red. On touchless-bot and exo its approval is the one GitHub requires; in other repos a person still approves." : ""}`,
   },
 })
 

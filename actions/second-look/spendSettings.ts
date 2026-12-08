@@ -6,7 +6,7 @@
  */
 export const spendSettings = {
   /** SECOND_LOOK_SKIP_REPOS: repos whose prs get no model review (test traffic); `none` for none */
-  skipRepos: ["bot-e2e-sandbox"],
+  skipRepos: ["bot-e2e-sandbox", "bot-e2e-sandbox-b"],
   /** SECOND_LOOK_SKIP_DOCS_ONLY: a pr that only changes docs/ or READMEs gets no model review */
   skipDocsOnly: true,
   /** SECOND_LOOK_INCREMENTAL: a re-review looks at the changes since the last reviewed head, testers only when runnable code changed */
