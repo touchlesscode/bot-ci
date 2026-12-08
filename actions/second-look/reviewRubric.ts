@@ -17,4 +17,4 @@ export const reviewChecklist = [
 export const severityRule = `Severity: "warning" for anything that should change before merge; "nit" for small, optional polish (naming, comments, style). Leave out nits that don't matter. Don't pad: a short review of a good PR is a good review.`
 
 /** what every finding names as its source, as Second Look asks */
-export const sourceRule = `Every finding names its source: the ticket ("EXO-1234"), a design, a doc path and heading (for example "docs/ARCHITECTURE.md › Data access"), an existing pattern ("like src/api/users.ts"), "rules.md", "testingRules.md", "testing (openai)" or "testing (anthropic)", or "general judgement".`
+export const sourceRule = `Every finding names its source: the ticket ("EXO-1234"), a design, a doc path and heading (for example "docs/ARCHITECTURE.md › Data access"), an existing pattern ("like src/api/users.ts"), the exact applicable review policy path (for example "apps/atlas/SECOND_LOOK.md", or "bundled default" for the template), "testingRules.md", "testing (openai)" or "testing (anthropic)", or "general judgement".`

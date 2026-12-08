@@ -52,7 +52,8 @@ import { cliCommandOf, defaultModels } from "./cliCommandOf.ts"
 import { cliNameOf } from "./cliNameOf.ts"
 import { commentBodyOf, commentMarker, outageLeadOf } from "./commentBodyOf.ts"
 import { commentableLinesOf } from "./commentableLinesOf.ts"
-import { directorySnapshot } from "./directorySnapshot.ts"
+import { policyRationaleMarker } from "./policyRationale.ts"
+import { baseSnapshot } from "./baseSnapshot.ts"
 import { dismissOwnChangeRequests } from "./dismissOwnChangeRequests.ts"
 import { finalMessageOf } from "./finalMessageOf.ts"
 import { cappedDiffOf, gitDiffOf } from "./gitDiffOf.ts"
@@ -84,7 +85,7 @@ import { prepareAuth } from "./prepareAuth.ts"
 import { storedReportOf } from "./reportOf.ts"
 import { resolveLeftOpen } from "./resolveLeftOpen.ts"
 import { reviewerFamilyOf } from "./reviewerFamilyOf.ts"
-import { repoRulePaths, rulesOf } from "./rulesOf.ts"
+import { isReviewPolicyPath, rulesOf, scopedRulesOf } from "./rulesOf.ts"
 import { withTestingRules } from "./withTestingRules.ts"
 import { runCli } from "./runCli.ts"
 import { verdictSchema } from "./schemas.ts"
@@ -197,7 +198,7 @@ const main = async () => {
   const incremental = since ? (() => {
     try {
       execFileSync("git", ["merge-base", "--is-ancestor", since, pull.head.sha], { stdio: "ignore" })
-      return gitDiffOf({ base: since, head: pull.head.sha }).diff
+      return gitDiffOf({ base: since, head: pull.head.sha })
     } catch {
       console.log(`::notice title=Second Look::${since.slice(0, 7)} isn't an ancestor of the head here, so this reviews the whole PR with the configured model`)
       return undefined
@@ -205,8 +206,8 @@ const main = async () => {
   })() : undefined
   smallModel = smallModelOf(plan, incremental !== undefined)
   const sinceDiffPath = join(inputs, "since.diff")
-  if (incremental !== undefined) writeFileSync(sinceDiffPath, incremental)
-  const capped = cappedDiffOf(incremental ?? diff, maxPromptDiffChars)
+  if (incremental !== undefined) writeFileSync(sinceDiffPath, incremental.diff)
+  const capped = cappedDiffOf(incremental?.diff ?? diff, maxPromptDiffChars)
   const harness = harnessOf(pull.body)
   const reviewer = reviewerFamilyOf(harness, { anthropic: Boolean(keyOf("anthropic")), openai: Boolean(keyOf("openai")) })
   const postToken = process.env.SECOND_LOOK_POST_TOKEN || process.env.GITHUB_TOKEN || ""
@@ -237,6 +238,9 @@ const main = async () => {
     console.log(`::warning title=Second Look::couldn't read the last summary, so its summary-only findings aren't in the review: ${failure.message}`)
     return undefined
   })
+  const rationaleAsked = Boolean(carrier?.body.includes(policyRationaleMarker)) || [...conversation.reviews, ...conversation.comments].some(
+    (message) => [posterLogin, appLogin].includes(message.author) && message.body.includes(commentMarker) && message.body.includes(policyRationaleMarker),
+  )
   const ledger = ledgerOf(carrier?.body)
   const ownResolved = conversation.threads.filter((thread) => thread.resolved && thread.comments[0]?.author === author).map((thread) => thread.path)
   const headFiles = writeHeadFiles({ head: pull.head.sha, paths: [...threads.map((thread) => thread.path), ...ownResolved], directory: join(inputs, "head") })
@@ -245,6 +249,8 @@ const main = async () => {
     return file && existsSync(file) ? lineFingerprintOf(readFileSync(file, "utf8"), line) : undefined
   }
   const settled = settledSpotsOf({ conversation, author, fingerprintAt })
+  const reviewPaths = [...new Set([...changedPaths, ...(incremental?.changedPaths ?? []), ...conversation.threads.map((thread) => thread.path)])]
+  const base = baseSnapshot(pull.base.sha)
   const prompt = synthesisPromptOf({
     repository,
     pull,
@@ -254,10 +260,12 @@ const main = async () => {
     truncated: capped.truncated,
     diffPath: incremental !== undefined ? sinceDiffPath : diffPath,
     ...(incremental !== undefined && since ? { rereview: { since, sinceTier: plan.sinceTier, fullDiffPath: diffPath } } : {}),
-    docs: architectureDocsOf({ repo: directorySnapshot(process.cwd()), changedPaths }),
-    rules: withTestingRules(rulesOf([...repoRulePaths, process.env.SECOND_LOOK_DEFAULT_RULES]), process.env.SECOND_LOOK_TESTING_RULES),
+    docs: architectureDocsOf({ repo: base.repo, changedPaths: reviewPaths }),
+    rules: withTestingRules(scopedRulesOf(reviewPaths, base.read, rulesOf([process.env.SECOND_LOOK_DEFAULT_RULES])), process.env.SECOND_LOOK_TESTING_RULES),
     reports,
     context: existsSync(contextPath) ? readFileSync(contextPath, "utf8") : "",
+    changedPolicies: changedPaths.filter(isReviewPolicyPath),
+    rationaleAsked,
     earlier: earlierSectionOf({ threads, headFiles }),
     conversation: conversationDigestOf({ conversation, ownLogins: [posterLogin, appLogin], earlier: threads, ledger }),
   })
@@ -301,7 +309,7 @@ const main = async () => {
   // the reviewed head rides along for the next run's diff; a run without a verdict keeps the last one
   const summaryOf = ({ onDiff, reviewUrl, threaded }: { onDiff: ReadonlySet<Finding>; reviewUrl?: string; threaded?: ReadonlySet<Finding> }) => {
     const summaryOnly = verdict ? verdict.findings.filter((finding) => !onDiff.has(finding) && !inThreads.has(finding)) : []
-    return commentBodyOf({ verdict, error, reports, reviewer, reviewerModel: modelOf(reviewer), harness, headSha: pull.head.sha, scopeReason: betaEnabled ? "in Second Look's scope" : process.env.SECOND_LOOK_REQUESTED_BY ? `requested by @${process.env.SECOND_LOOK_REQUESTED_BY}` : "requested", onDiff, threaded, reviewUrl, followUps, betaEnabled, overriddenBy, standing, ledger: nextLedgerOf({ earlier: ledger, findings: summaryOnly, sha: pull.head.sha }), outage, reviewerUsage, plan: incremental !== undefined ? plan : { ...plan, review: "full" }, reviewed: verdict ? { sha: pull.head.sha, tier: verdict.tier } : lastReviewOf(carrier?.body), runId: process.env.GITHUB_RUN_ID })
+    return commentBodyOf({ rationaleAsked, verdict, error, reports, reviewer, reviewerModel: modelOf(reviewer), harness, headSha: pull.head.sha, scopeReason: betaEnabled ? "in Second Look's scope" : process.env.SECOND_LOOK_REQUESTED_BY ? `requested by @${process.env.SECOND_LOOK_REQUESTED_BY}` : "requested", onDiff, threaded, reviewUrl, followUps, betaEnabled, overriddenBy, standing, ledger: nextLedgerOf({ earlier: ledger, findings: summaryOnly, sha: pull.head.sha }), outage, reviewerUsage, plan: incremental !== undefined ? plan : { ...plan, review: "full" }, reviewed: verdict ? { sha: pull.head.sha, tier: verdict.tier } : lastReviewOf(carrier?.body), runId: process.env.GITHUB_RUN_ID })
   }
   const reviewBody = inReview ? summaryOf({ onDiff: freshFindings, threaded: new Set([...freshFindings, ...inThreads]) }) : commentReviewBody
   const posted = await postReview({ token: postToken, repository, number: pull.number, commitId: pull.head.sha, event, comments: fresh.map(({ comment }) => comment), body: reviewBody })
