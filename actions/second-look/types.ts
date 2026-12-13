@@ -45,7 +45,7 @@ export type AgentReport = {
 }
 
 /** a provider's refusal on money or credentials, as opposed to a crash or a bad answer */
-export type ProviderError = { provider: string; family: Family; kind: "billing" | "auth"; message: string }
+export type ProviderError = { provider: string; family: Family; kind: "billing" | "auth" | "configuration"; message: string }
 
 /**
  * what a run does before any model starts (reviewPlanOf.ts), decided in fetchPull.ts and carried in the event file so
