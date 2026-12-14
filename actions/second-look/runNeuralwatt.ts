@@ -26,6 +26,31 @@ type Request = {
 
 type Answer = { text: string; error?: string; providerError?: ProviderError }
 
+// Only the CLI's own completion events count. A failing test is still a run.
+const ranCommand = (events: string) => events.split("\n").some(line => {
+  try {
+    const { type, item } = JSON.parse(line)
+    return type === "item.completed" && item?.type === "command_execution" &&
+      Number.isInteger(item.exit_code) && item.exit_code >= 0 && item.exit_code < 126
+  } catch {
+    return false
+  }
+})
+
+type Tool = { type?: string; name?: string }
+const commands = new Set(["exec_command", "shell_command", "shell"])
+const commandTool = (tool: Tool) => tool.type === "function" && commands.has(tool.name ?? "")
+
+const hasCommandOutput = (input: (Tool & { call_id?: string; output?: unknown })[]) => {
+  const ids = new Set<string>()
+  for (const item of input) {
+    if (!item.call_id) continue
+    if (item.type === "function_call" && commands.has(item.name ?? "")) ids.add(item.call_id)
+    if (item.type === "function_call_output" && ids.has(item.call_id) && item.output != null) return true
+  }
+  return false
+}
+
 /** The repository setting is enabled only for a qualified, pinned model. */
 export const neuralwattModelOf = (value = process.env.SECOND_LOOK_NEURALWATT_MODEL) => value && models.has(value) ? value : undefined
 
@@ -60,6 +85,8 @@ export const runNeuralwatt = async ({ key, model, prompt, role, cwd, timeoutMs }
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   let providerError: ProviderError | undefined
   let calls = 0
+  let returnedOutput = false
+  let executed = false
   let status = 0
   const server = createServer(async (req, res) => {
     const reject = (code: number) => res.writeHead(code).end()
@@ -74,11 +101,19 @@ export const runNeuralwatt = async ({ key, model, prompt, role, cwd, timeoutMs }
       }
       const data = JSON.parse(body)
       if (data.model !== model || data.stream !== true) return reject(400)
+      // Constraining the first token to a verdict can prevent tool calls. Supply
+      // the contract in the prompt and enforce it locally after the session.
+      if (data.text) delete data.text.format
+      if (calls > 0 && Array.isArray(data.input) && hasCommandOutput(data.input)) returnedOutput = true
+      const tools: Tool[] = Array.isArray(data.tools) ? data.tools : []
+      data.tools = tools.filter(tool => commandTool(tool) || returnedOutput && tool.type === "function" && tool.name === "write_stdin")
+      if (!data.tools.some(commandTool)) return reject(400)
+      data.tool_choice = returnedOutput ? "auto" : "required"
       calls++
       const response = await fetch(upstream, {
         method: "POST",
         headers: { authorization: "Bearer " + key, "content-type": "application/json", accept: "text/event-stream" },
-        body,
+        body: JSON.stringify(data),
         signal: controller.signal,
         redirect: "error",
       })
@@ -107,27 +142,31 @@ export const runNeuralwatt = async ({ key, model, prompt, role, cwd, timeoutMs }
     const base = "http://127.0.0.1:" + address.port + "/v1"
     const provider = 'model_providers.neuralwatt={name="Neuralwatt",base_url="' + base + '",env_key="NW_SESSION_KEY",wire_api="responses",requires_openai_auth=false,request_max_retries=0,stream_max_retries=0}'
     const result = await runCli({
-      command: "codex", cwd, timeoutMs, input: prompt, quiet: true,
+      command: "codex", cwd, timeoutMs, quiet: true,
+      input: [prompt, "Use the local shell to gather the requested evidence before reporting. Continue inspecting as needed. Never invent a command, observation or result.",
+        "Your final answer must be a single JSON object matching this schema, with no other text:", JSON.stringify(expected)].join("\n"),
       environment: { PATH: process.env.PATH ?? "", HOME: home, CODEX_HOME: home, NW_SESSION_KEY: session },
       args: [
-        "exec", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--ephemeral",
+        "exec", "--json", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--ephemeral",
         "--sandbox", role === "tester" ? "workspace-write" : "read-only",
         "-c", 'shell_environment_policy.exclude=["*KEY*","*SECRET*","*TOKEN*"]',
         "-c", 'model_provider="neuralwatt"', "-c", provider,
         "--model", model, "--output-schema", schema, "--output-last-message", output, "-",
       ],
     })
+    executed = ranCommand(result.stdout)
     if (result.timedOut || result.code !== 0 || providerError || status !== 200) {
       return { text: "", error: result.timedOut ? "Neuralwatt timed out" : "Neuralwatt returned no answer", providerError }
     }
-    const text = readFileSync(output, "utf8").trim()
+    if (!executed || !returnedOutput) return { text: "", error: "Missing local command evidence" }
+    const text = readFileSync(output, "utf8").trim().replace(/^```(?:json)?\s*\n([\s\S]*)\n```$/i, "$1")
     const answer = JSON.parse(text)
     ok = matches(answer, expected) && Boolean(answer.summary.trim())
     return ok ? { text } : { text: "", error: "Invalid Neuralwatt response" }
   } catch {
     return { text: "", error: "Neuralwatt session failed", providerError }
   } finally {
-    console.log(JSON.stringify({ service: "neuralwatt", role, model, calls, status, ok, elapsedMs: Date.now() - started }))
+    console.log(JSON.stringify({ service: "neuralwatt", role, model, calls, status, executed, returnedOutput, ok, elapsedMs: Date.now() - started }))
     clearTimeout(timer)
     controller.abort()
     server.close()

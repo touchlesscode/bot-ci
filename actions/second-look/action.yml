@@ -197,7 +197,9 @@ runs:
         retention-days: 1
     - if: inputs.step == 'synthesize' || inputs.step == 'answer'
       shell: bash
-      run: npm install --global --no-audit --no-fund --loglevel=error @anthropic-ai/claude-code @openai/codex
+      env:
+        CODEX_PACKAGE: ${{ inputs.neuralwatt-model != '' && '@openai/codex@0.177.4' || '@openai/codex' }}
+      run: npm install --global --no-audit --no-fund --loglevel=error @anthropic-ai/claude-code "$CODEX_PACKAGE"
     # the codex reviewer's read-only sandbox is bubblewrap, which needs a user namespace with its own network. the runner
     # image (ubuntu 24.04) has no bwrap, so codex used its bundled copy, which apparmor's user-namespace restriction
     # refuses (bwrap: loopback: Failed RTM_NEWADDR): every command failed and the review came from the diff alone. so this

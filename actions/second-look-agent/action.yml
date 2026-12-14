@@ -38,13 +38,17 @@ runs:
     - shell: bash
       env:
         FAMILY: ${{ inputs.family }}
+        CODEX_PACKAGE: ${{ inputs.neuralwatt-model != '' && '@openai/codex@0.177.4' || '@openai/codex' }}
         PACKAGES_TOKEN: ${{ inputs.packages-token }}
       run: |
         if [[ -n "$PACKAGES_TOKEN" ]]; then
           printf '@touchlesscode:registry=https://npm.pkg.github.com\n//npm.pkg.github.com/:_authToken=%s\n' "$PACKAGES_TOKEN" >> "$HOME/.npmrc"
         fi
-        if [[ "$FAMILY" == "openai" ]]; then cli=@openai/codex; else cli=@anthropic-ai/claude-code; fi
-        npm install --global --no-audit --no-fund --loglevel=error "$cli"
+        if [[ "$FAMILY" == "openai" ]]; then
+          npm install --global --no-audit --no-fund --loglevel=error "$CODEX_PACKAGE"
+        else
+          npm install --global --no-audit --no-fund --loglevel=error @anthropic-ai/claude-code
+        fi
     # Match qualification on this runner before extracting PR files. A missing
     # sandbox disables just the optional fallback for this job.
     - id: neuralwatt-sandbox
