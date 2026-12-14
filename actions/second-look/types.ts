@@ -1,4 +1,5 @@
 import type { RiskTier } from "./riskTiers.ts"
+import type { ModelService, ModelServiceRefusal } from "./modelHealth.ts"
 
 /** the two model families second look runs: one tester each, and the main reviewer is one of them */
 export type Family = "anthropic" | "openai"
@@ -29,6 +30,8 @@ export type Concern = { file: string | null; line: number | null; note: string }
 /** what a tester agent reports back to the main reviewer */
 export type AgentReport = {
   family: Family
+  service?: ModelService
+  priorServiceFailures?: readonly ModelServiceRefusal[]
   model: string
   status: "ran" | "crashed" | "skipped"
   summary: string

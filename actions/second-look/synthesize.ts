@@ -63,6 +63,7 @@ import { earlierSectionOf } from "./earlierSectionOf.ts"
 import { fixedUnresolvedOf } from "./fixedUnresolvedOf.ts"
 import { followUpThreads, stillOpenOf } from "./followUpThreads.ts"
 import { ledgerOf, nextLedgerOf } from "./ledgerOf.ts"
+import { modelHealthOf } from "./modelHealth.ts"
 import { lineFingerprintOf } from "./lineFingerprint.ts"
 import { openThreadsOf } from "./openThreadsOf.ts"
 import { settledSpotsOf } from "./settledSpotsOf.ts"
@@ -265,14 +266,22 @@ const main = async () => {
     earlier: earlierSectionOf({ threads, headFiles }),
     conversation: conversationDigestOf({ conversation, ownLogins: [posterLogin, appLogin], earlier: threads, ledger }),
   }
+  const modelHealth = plan.testers === "run" ? reports.flatMap(report => modelHealthOf({
+    ...report,
+    role: "tester",
+    error: report.providerError,
+    succeeded: report.status === "ran",
+  })) : []
   const { reviewer, verdict: reviewed, error, outage, usage: reviewerUsage, note, noTesters } = await reviewWithFallback({
     preferred,
     configured: family => Boolean(keyOf(family)),
     testers: plan.testers,
     reports,
-    attempt: reviewer => {
+    attempt: async reviewer => {
       console.log(`second look reviewer: ${reviewer} ${modelOf(reviewer)}${reviewer === "anthropic" && smallModel ? ` (smaller model: ${plan.modelReason})` : ""}`)
-      return review({ reviewer, prompt: synthesisPromptOf({ ...context, reviewer }) }).catch((failure: Error): Reviewed => ({ error: failure.message }))
+      const result = await review({ reviewer, prompt: synthesisPromptOf({ ...context, reviewer }) }).catch((failure: Error): Reviewed => ({ error: failure.message }))
+      modelHealth.push(...modelHealthOf({ ...result, family: reviewer, role: "reviewer", error: result.outage, succeeded: Boolean(result.verdict) }))
+      return result
     },
   })
   const betaEnabled = betaEnabledOf(process.env.SECOND_LOOK_BETA_ENABLED)
@@ -314,7 +323,7 @@ const main = async () => {
   // the reviewed head rides along for the next run's diff; a run without a verdict keeps the last one
   const summaryOf = ({ onDiff, reviewUrl, threaded }: { onDiff: ReadonlySet<Finding>; reviewUrl?: string; threaded?: ReadonlySet<Finding> }) => {
     const summaryOnly = verdict ? verdict.findings.filter((finding) => !onDiff.has(finding) && !inThreads.has(finding)) : []
-    return commentBodyOf({ note, noTesters, rationaleAsked, verdict, error, reports, reviewer, reviewerModel: modelOf(reviewer), harness, headSha: pull.head.sha, scopeReason: betaEnabled ? "in Second Look's scope" : process.env.SECOND_LOOK_REQUESTED_BY ? `requested by @${process.env.SECOND_LOOK_REQUESTED_BY}` : "requested", onDiff, threaded, reviewUrl, followUps, betaEnabled, overriddenBy, standing, ledger: nextLedgerOf({ earlier: ledger, findings: summaryOnly, sha: pull.head.sha }), outage, reviewerUsage, plan: incremental !== undefined ? plan : { ...plan, review: "full" }, reviewed: verdict ? { sha: pull.head.sha, tier: verdict.tier } : lastReviewOf(carrier?.body), runId: process.env.GITHUB_RUN_ID })
+    return commentBodyOf({ note, noTesters, rationaleAsked, verdict, error, reports, reviewer, reviewerModel: modelOf(reviewer), harness, headSha: pull.head.sha, scopeReason: betaEnabled ? "in Second Look's scope" : process.env.SECOND_LOOK_REQUESTED_BY ? `requested by @${process.env.SECOND_LOOK_REQUESTED_BY}` : "requested", onDiff, threaded, reviewUrl, followUps, betaEnabled, overriddenBy, standing, ledger: nextLedgerOf({ earlier: ledger, findings: summaryOnly, sha: pull.head.sha }), outage, reviewerUsage, plan: incremental !== undefined ? plan : { ...plan, review: "full" }, reviewed: verdict ? { sha: pull.head.sha, tier: verdict.tier } : lastReviewOf(carrier?.body), runId: process.env.GITHUB_RUN_ID, modelHealth })
   }
   const reviewBody = inReview ? summaryOf({ onDiff: freshFindings, threaded: new Set([...freshFindings, ...inThreads]) }) : commentReviewBody
   const posted = await postReview({ token: postToken, repository, number: pull.number, commitId: pull.head.sha, event, comments: fresh.map(({ comment }) => comment), body: reviewBody })
