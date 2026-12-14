@@ -11,7 +11,7 @@ runs:
       with:
         node-version: 24
     - shell: bash
-      run: npm install --global --no-audit --no-fund --loglevel=error @openai/codex
+      run: npm install --global --no-audit --no-fund --loglevel=error @openai/codex@0.177.4
     - shell: bash
       run: |
         sudo -n apt-get install -y -qq --no-install-recommends bubblewrap \
