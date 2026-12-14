@@ -5,6 +5,7 @@ import { stillOpenOf, type ThreadOutcome } from "./followUpThreads.ts"
 import { headlineOf } from "./headlineOf.ts"
 import { labelOf } from "./labelOf.ts"
 import { ledgerCommentOf } from "./ledgerOf.ts"
+import { modelHealthMarkerOf, type ModelHealth } from "./modelHealth.ts"
 import { providerErrorLineOf } from "./providerErrorOf.ts"
 import { diffOnlyMark } from "./reviewBodyOf.ts"
 import { reviewedMarkerOf, type LastReview } from "./reviewPlanOf.ts"
@@ -98,7 +99,7 @@ const reportSectionOf = (report: AgentReport) => {
  * says when this was a re-review of the changes since an earlier head, or the testers were skipped. `reviewed` (the
  * head this run reviewed, or the one carried over from the last comment) and `runId` ride along hidden
  */
-export const commentBodyOf = ({ verdict, error, note, noTesters, reports, reviewer, reviewerModel, harness, headSha, scopeReason, onDiff = new Set(), threaded, reviewUrl, followUps = [], betaEnabled = false, overriddenBy, ledger = [], standing = [], outage, reviewerUsage, plan, reviewed, runId, rationaleAsked = false }: {
+export const commentBodyOf = ({ verdict, error, note, noTesters, reports, reviewer, reviewerModel, harness, headSha, scopeReason, onDiff = new Set(), threaded, reviewUrl, followUps = [], betaEnabled = false, overriddenBy, ledger = [], standing = [], outage, reviewerUsage, plan, reviewed, runId, modelHealth = [], rationaleAsked = false }: {
   verdict?: Verdict
   error?: string
   note?: string
@@ -125,6 +126,7 @@ export const commentBodyOf = ({ verdict, error, note, noTesters, reports, review
   reviewed?: LastReview
   rationaleAsked?: boolean
   runId?: string
+  modelHealth?: readonly ModelHealth[]
 }) => {
   const cost = reports.reduce((total, report) => total + (report.costUsd ?? 0), 0)
   const linked = threadKeysLinkedOf(followUps.map(({ thread }) => thread))
@@ -154,7 +156,7 @@ export const commentBodyOf = ({ verdict, error, note, noTesters, reports, review
   ]
   const body = lines.join("\n").replace(/\n{3,}/g, "\n\n")
   // the ledger goes last, after the collapsed sections (readers that drop those drop it too), and the cut leaves room for it
-  const hidden = [rationaleAsked || verdict?.summary.includes(policyRationaleQuestion) ? policyRationaleMarker : "", ledger.length ? ledgerCommentOf(ledger) : "", reviewed ? reviewedMarkerOf(reviewed) : "", runId ? runMarkerOf(runId) : ""].filter(Boolean).map((line) => `\n${line}`).join("")
+  const hidden = [rationaleAsked || verdict?.summary.includes(policyRationaleQuestion) ? policyRationaleMarker : "", ledger.length ? ledgerCommentOf(ledger) : "", reviewed ? reviewedMarkerOf(reviewed) : "", runId ? runMarkerOf(runId) : "", runId ? modelHealthMarkerOf(modelHealth) : ""].filter(Boolean).map((line) => `\n${line}`).join("")
   const room = maxChars - hidden.length
   return `${body.length > room ? `${body.slice(0, room)}\n\n_…cut to fit a GitHub comment._` : body}${hidden}`
 }

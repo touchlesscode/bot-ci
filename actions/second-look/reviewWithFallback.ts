@@ -1,9 +1,17 @@
 import { cliNameOf } from "./cliNameOf.ts"
+import type { ModelService, ModelServiceRefusal } from "./modelHealth.ts"
 import type { AgentReport, Family, ProviderError, ReviewPlan, Verdict } from "./types.ts"
 import type { AgentUsage } from "./usageOf.ts"
 
 /** One reviewer's answer or the failure observed by the CLI adapter. */
-export type Reviewed = { verdict?: Verdict; error?: string; outage?: ProviderError; usage?: AgentUsage }
+export type Reviewed = {
+  verdict?: Verdict
+  error?: string
+  outage?: ProviderError
+  usage?: AgentUsage
+  service?: ModelService
+  priorServiceFailures?: readonly ModelServiceRefusal[]
+}
 
 type ReviewResult = Reviewed & { reviewer: Family; note?: string; noTesters?: boolean }
 const provider = { anthropic: "Anthropic", openai: "OpenAI" }
