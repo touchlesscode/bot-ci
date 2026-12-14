@@ -17,7 +17,10 @@ runs:
         sudo -n apt-get install -y -qq --no-install-recommends bubblewrap \
           || { sudo -n apt-get update -qq && sudo -n apt-get install -y -qq --no-install-recommends bubblewrap; }
         codex --version
-        codex sandbox -- true
+        if ! codex sandbox -- true; then
+          echo "::error::Codex sandbox unavailable. No provider calls were made."
+          exit 1
+        fi
     - shell: bash
       env:
         SECOND_LOOK_NEURALWATT_API_KEY: ${{ inputs.api-key }}
