@@ -45,7 +45,7 @@ const main = async () => {
     for (;;) {
       const gathered = await gatherProvenance({ github, repository, number, appSlug, appId, repoProperties: event.repository?.custom_properties })
       const betaEnabled = isBetaEnabled(gathered.beta)
-      const decision = decideProvenance({ harnessSignals: gathered.harnessSignals, attestation: gathered.attestation, betaEnabled, verdict: gathered.verdict, mode })
+      const decision = decideProvenance({ ...gathered, betaEnabled, mode })
       if (decision.state === "pending" && Date.now() - started < waitMs) {
         console.log(`ai-provenance: #${number} ${decision.title} (${Math.round((Date.now() - started) / 60_000)} of ${waitMs / 60_000} min)`)
         await sleep(pollMs)

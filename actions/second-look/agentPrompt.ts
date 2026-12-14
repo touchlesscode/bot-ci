@@ -32,8 +32,9 @@ const dashTextOf = (access: DashAccess | undefined) =>
  * required. never test suites (ci runs those), a local app, real credentials or production data. answers in the
  * report schema.
  */
-export const agentPromptOf = ({ family, repository, pull, stat, diff, truncated, diffPath, previews, access }: {
+export const agentPromptOf = ({ family, service, repository, pull, stat, diff, truncated, diffPath, previews, access }: {
   family: Family
+  service?: "neuralwatt"
   repository: string
   pull: PullRequest
   stat: string
@@ -42,7 +43,7 @@ export const agentPromptOf = ({ family, repository, pull, stat, diff, truncated,
   diffPath: string
   previews?: PreviewsFile
   access?: DashAccess
-}) => `You are the ${familyName[family]} tester for Second Look. An ${familyName[otherFamily[family]]} tester is doing the same job independently; a main reviewer compares your two reports, so report only what you actually ran and saw.
+}) => `You are the ${service === "neuralwatt" ? "Neuralwatt" : familyName[family]} tester for Second Look. An ${familyName[otherFamily[family]]} tester is doing the same job independently; a main reviewer compares your two reports, so report only what you actually ran and saw.
 
 Second Look is an opt-in reviewer. All it does is comment on the PR (and, once a repo turns that on, fail its own check). You can't change the PR, and nothing you do here should change anything anywhere else.
 

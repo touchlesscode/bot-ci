@@ -1,6 +1,12 @@
 name: Second Look
 description: "Second Look's steps outside the testers, in the private second-look repo's dispatched run. prepare: fetch the PR, open its check, wait for its previews and bundle its files and diff for the testers (never runs PR code). synthesize: the main reviewer, a read-only agent on the base branch that reads the PR's Jira ticket and linked designs, the code around the change and the repo's docs, reviews the diff, folds in both testers' reports, leaves its findings as inline comments on the diff, posts one sticky summary comment and closes the check. abandon: closes the check and tells the PR when the run ended without a review. answer: replies to one person's question on the PR (a comment that mentions clanker-in-chief, or a reply in one of its threads) from a read-only session on the base branch, with the diff, its last summary and the ticket."
 inputs:
+  neuralwatt-api-key:
+    description: "Optional fallback credential for the OpenAI tester slot and main reviewer"
+    required: false
+  neuralwatt-model:
+    description: "Pinned after the private qualification workflow passes. Blank disables the fallback."
+    required: false
   step:
     description: "prepare, synthesize, abandon or answer"
     required: true
@@ -239,8 +245,14 @@ runs:
         SECOND_LOOK_CONTEXT_DIRECTORY: ${{ runner.temp }}/second-look-inputs/context
     - if: inputs.step == 'synthesize'
       shell: bash
-      run: node "$GITHUB_ACTION_PATH/synthesize.ts"
+      run: |
+        # The child and the commands it runs must never inherit the fallback credential.
+        exec 3< <(printf '%s' "$SECOND_LOOK_NEURALWATT_API_KEY")
+        unset SECOND_LOOK_NEURALWATT_API_KEY
+        exec node "$GITHUB_ACTION_PATH/synthesize.ts" <&3 3<&-
       env:
+        SECOND_LOOK_NEURALWATT_API_KEY: ${{ inputs.neuralwatt-api-key }}
+        SECOND_LOOK_NEURALWATT_MODEL: ${{ inputs.neuralwatt-model }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
         SECOND_LOOK_CHECKS_TOKEN: ${{ inputs.checks-token }}
         SECOND_LOOK_RESOLVE_TOKEN: ${{ inputs.resolve-token }}

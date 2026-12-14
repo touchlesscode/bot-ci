@@ -12,20 +12,21 @@ export type CheckRunLike = {
   id?: number
   startedAt?: string
   started_at?: string
+  completed_at?: string | null
   title?: string
   name: string
   head_sha: string
   status?: string | null
   conclusion: string | null
   app_slug?: string
-  app?: { slug?: string } | null
+  app?: { slug?: string; id?: number } | null
   external_id?: string | null
   output?: { title?: string | null; summary?: string | null } | null
   summary?: string | null
 }
 
 /** the slice of a github pull request review the gate reads; `user` is a login or github's user object */
-export type ReviewLike = { id?: number; user: string | { login?: string } | null; state: string; commit_id: string; body?: string | null; reviewedHead?: string; submittedAt?: string; submitted_at?: string }
+export type ReviewLike = { id?: number; user: string | { login?: string; type?: string } | null; state: string; commit_id: string; body?: string | null; reviewedHead?: string; submittedAt?: string; submitted_at?: string }
 
 /** second look's verdict on one head commit */
 export type SecondLookVerdict = "approved" | "changes_requested" | "pending"

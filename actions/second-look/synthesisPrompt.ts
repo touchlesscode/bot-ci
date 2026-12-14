@@ -19,10 +19,11 @@ export type Rereview = { since: string; sinceTier?: number; fullDiffPath: string
 /** the re-review section: review the new changes, follow up the earlier findings, keep the whole pr's tier */
 export const rereviewSectionOf = ({ since, sinceTier, fullDiffPath }: Rereview) => `This is a re-review. You last reviewed this PR at ${since.slice(0, 7)}${sinceTier === undefined ? "" : ` and put it at risk tier ${sinceTier}`}. The diff below is only what changed since then (\`git diff ${since.slice(0, 7)}..head\`), so review those changes, not the whole PR again: earlier findings are followed up through their threads and the conversation below, and they still count toward the verdict. The whole PR's diff is at ${fullDiffPath}: read it when a new change needs its context, and pin findings to lines of the PR's diff as usual. The tier is still the whole PR's: never lower than ${sinceTier ?? "the earlier one"} unless these changes removed what put it there.`
 
-export const synthesisPromptOf = ({ repository, pull, reviewer, harness, diff, truncated, diffPath, docs, rules, reports, context, earlier = "", conversation = "", changedPolicies = [], rationaleAsked = false, rereview }: {
+export const synthesisPromptOf = ({ repository, pull, reviewer, service, harness, diff, truncated, diffPath, docs, rules, reports, context, earlier = "", conversation = "", changedPolicies = [], rationaleAsked = false, rereview }: {
   repository: string
   pull: PullRequest
   reviewer: Family
+  service?: "neuralwatt"
   harness: Harness | undefined
   diff: string
   truncated: boolean
@@ -36,7 +37,7 @@ export const synthesisPromptOf = ({ repository, pull, reviewer, harness, diff, t
   earlier?: string
   conversation?: string
   rereview?: Rereview
-}) => `You are the main reviewer for Second Look, from the ${familyName[reviewer]} family, reviewing ${repository}#${pull.number}${harness ? ` (written by the ${harness} harness)` : ""}.
+}) => `You are the main reviewer for Second Look, from the ${service === "neuralwatt" ? "Neuralwatt" : familyName[reviewer]} family, reviewing ${repository}#${pull.number}${harness ? ` (written by the ${harness} harness)` : ""}.
 
 Second Look is an opt-in reviewer that reviews like a person: a "block" requests changes, a "pass" means you have no changes to request, and findings become inline comments. On a PR in Second Look's scope (made by the bot, labelled, or in a repo in scope) your pass is an approval: on touchless-bot and exo the one approval GitHub requires, in other repos a person still approves. Outside its scope a pass is only a comment. Your job is the review a senior engineer who knows this codebase would give: understand what the change is for and where it lands, then make sure it fits.
 
@@ -113,7 +114,7 @@ Architecture rules:
 ${rules.trim()}
 
 Tester reports:
-${reports.map((report) => `### ${familyName[report.family]} (${report.model}, ${report.status})\n${JSON.stringify({ summary: report.summary, access: report.access, confidence: report.confidence, replicated: report.replicated, concerns: report.concerns }, null, 2)}`).join("\n\n")}
+${reports.map((report) => `### ${report.service === "neuralwatt" ? "Neuralwatt" : familyName[report.family]} (${report.model}, ${report.status})\n${JSON.stringify({ summary: report.summary, access: report.access, confidence: report.confidence, replicated: report.replicated, concerns: report.concerns }, null, 2)}`).join("\n\n")}
 
 ${rereview ? `Re-review:\n${rereviewSectionOf(rereview)}\n\n` : ""}PR title: ${pull.title}
 

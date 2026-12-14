@@ -77,7 +77,7 @@ const tallyOf = (report: AgentReport) => {
 /** one tester's collapsed section: summary, its dash sign-in line, the steps table, its concerns */
 const reportSectionOf = (report: AgentReport) => {
   const steps = report.replicated.slice(0, maxSteps)
-  return detailsOf(`${familyName[report.family]} tester · ${report.model} · ${tallyOf(report)}`, [
+  return detailsOf(`${report.service === "neuralwatt" ? "Neuralwatt" : familyName[report.family]} tester · ${report.model} · ${tallyOf(report)}`, [
     `${report.summary}${report.status === "ran" ? ` _(confidence: ${report.confidence})_` : ""}`,
     ...(report.access ? ["", `_${report.access}_`] : []),
     ...(steps.length ? ["", "| Step | Command | Result | Note |", "| --- | --- | --- | --- |", ...steps.map((step) => `| ${cellOf(step.step, 120)} | \`${cellOf(step.command, 200)}\` | ${resultLabel[step.result]} | ${cellOf(step.note)} |`)] : []),
@@ -99,13 +99,14 @@ const reportSectionOf = (report: AgentReport) => {
  * says when this was a re-review of the changes since an earlier head, or the testers were skipped. `reviewed` (the
  * head this run reviewed, or the one carried over from the last comment) and `runId` ride along hidden
  */
-export const commentBodyOf = ({ verdict, error, note, noTesters, reports, reviewer, reviewerModel, harness, headSha, scopeReason, onDiff = new Set(), threaded, reviewUrl, followUps = [], betaEnabled = false, overriddenBy, ledger = [], standing = [], outage, reviewerUsage, plan, reviewed, runId, modelHealth = [], rationaleAsked = false }: {
+export const commentBodyOf = ({ verdict, error, note, noTesters, reports, reviewer, neuralwatt, reviewerModel, harness, headSha, scopeReason, onDiff = new Set(), threaded, reviewUrl, followUps = [], betaEnabled = false, overriddenBy, ledger = [], standing = [], outage, reviewerUsage, plan, reviewed, runId, modelHealth = [], rationaleAsked = false }: {
   verdict?: Verdict
   error?: string
   note?: string
   noTesters?: boolean
   reports: AgentReport[]
   reviewer: Family
+  neuralwatt?: boolean
   reviewerModel: string
   harness: Harness | undefined
   headSha: string
@@ -142,7 +143,7 @@ export const commentBodyOf = ({ verdict, error, note, noTesters, reports, review
     "",
     noTesters ? error : verdict ? linked(verdict.summary) : outage ? outageLeadOf(outage) : `The main reviewer didn't answer: ${error ?? "unknown error"}. The testers' reports are below.`,
     ...(note ? ["", note] : []),
-    ...(!note && untested.length ? ["", ...untested.map((report) => `**Not tested:** ${providerErrorLineOf(report.providerError!)}, so the ${familyName[report.family]} tester didn't run.`)] : []),
+    ...(!note && untested.length ? ["", ...untested.map((report) => `**Not tested:** ${providerErrorLineOf(report.providerError!)}, so the ${report.service === "neuralwatt" ? "Neuralwatt" : familyName[report.family]} tester didn't run.`)] : []),
     ...(listed.length ? ["", ...listed.map(findingLineOf(onDiff, linked, reviewUrl))] : []),
     ...(standing.length ? ["", ...standingLinesOf(standing)] : []),
     ...followUpLinesOf(followUps),
@@ -152,7 +153,7 @@ export const commentBodyOf = ({ verdict, error, note, noTesters, reports, review
     ...reports.flatMap(reportSectionOf),
     ...(verdict ? detailsOf("Intended architecture, as read from the docs", verdict.intendedArchitecture.map((line) => `- ${line}`)) : []),
     "",
-    noTesters ? `<sub>Head ${headSha.slice(0, 7)} · Review did not run</sub>` : `<sub>Reviewed via ${cliNameOf(reviewer)} (${reviewerModel})${harness ? ` · PR by ${cliNameOf(harness)}` : ""} · head ${headSha.slice(0, 7)} · ${scopeReason}${scopeNotes.length ? ` · ${scopeNotes.join(" · ")}` : ""}${verdict?.readRepo === false ? ` · ${diffOnlyMark}` : ""}${reviewerUsage ? ` · reviewer cost ${costTextOf(reviewerUsage)}` : ""}${cost ? ` · Anthropic tester cost $${cost.toFixed(2)}` : ""}</sub>`,
+    noTesters ? `<sub>Head ${headSha.slice(0, 7)} · Review did not run</sub>` : `<sub>Reviewed via ${neuralwatt ? "Neuralwatt via Codex CLI" : cliNameOf(reviewer)} (${reviewerModel})${harness ? ` · PR by ${cliNameOf(harness)}` : ""} · head ${headSha.slice(0, 7)} · ${scopeReason}${scopeNotes.length ? ` · ${scopeNotes.join(" · ")}` : ""}${verdict?.readRepo === false ? ` · ${diffOnlyMark}` : ""}${reviewerUsage ? ` · reviewer cost ${costTextOf(reviewerUsage)}` : ""}${cost ? ` · Anthropic tester cost $${cost.toFixed(2)}` : ""}</sub>`,
   ]
   const body = lines.join("\n").replace(/\n{3,}/g, "\n\n")
   // the ledger goes last, after the collapsed sections (readers that drop those drop it too), and the cut leaves room for it
