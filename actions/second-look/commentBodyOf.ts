@@ -98,9 +98,11 @@ const reportSectionOf = (report: AgentReport) => {
  * says when this was a re-review of the changes since an earlier head, or the testers were skipped. `reviewed` (the
  * head this run reviewed, or the one carried over from the last comment) and `runId` ride along hidden
  */
-export const commentBodyOf = ({ verdict, error, reports, reviewer, reviewerModel, harness, headSha, scopeReason, onDiff = new Set(), threaded, reviewUrl, followUps = [], betaEnabled = false, overriddenBy, ledger = [], standing = [], outage, reviewerUsage, plan, reviewed, runId, rationaleAsked = false }: {
+export const commentBodyOf = ({ verdict, error, note, noTesters, reports, reviewer, reviewerModel, harness, headSha, scopeReason, onDiff = new Set(), threaded, reviewUrl, followUps = [], betaEnabled = false, overriddenBy, ledger = [], standing = [], outage, reviewerUsage, plan, reviewed, runId, rationaleAsked = false }: {
   verdict?: Verdict
   error?: string
+  note?: string
+  noTesters?: boolean
   reports: AgentReport[]
   reviewer: Family
   reviewerModel: string
@@ -136,8 +138,9 @@ export const commentBodyOf = ({ verdict, error, reports, reviewer, reviewerModel
     commentMarker,
     !verdict && outage ? "**Second Look: did not review**" : headlineOf({ verdict, open: stillOpenOf(followUps).length + standing.length, betaEnabled }),
     "",
-    verdict ? linked(verdict.summary) : outage ? outageLeadOf(outage) : `The main reviewer didn't answer: ${error ?? "unknown error"}. The testers' reports are below.`,
-    ...(untested.length ? ["", ...untested.map((report) => `**Not tested:** ${providerErrorLineOf(report.providerError!)}, so the ${familyName[report.family]} tester didn't run.`)] : []),
+    noTesters ? error : verdict ? linked(verdict.summary) : outage ? outageLeadOf(outage) : `The main reviewer didn't answer: ${error ?? "unknown error"}. The testers' reports are below.`,
+    ...(note ? ["", note] : []),
+    ...(!note && untested.length ? ["", ...untested.map((report) => `**Not tested:** ${providerErrorLineOf(report.providerError!)}, so the ${familyName[report.family]} tester didn't run.`)] : []),
     ...(listed.length ? ["", ...listed.map(findingLineOf(onDiff, linked, reviewUrl))] : []),
     ...(standing.length ? ["", ...standingLinesOf(standing)] : []),
     ...followUpLinesOf(followUps),
@@ -147,7 +150,7 @@ export const commentBodyOf = ({ verdict, error, reports, reviewer, reviewerModel
     ...reports.flatMap(reportSectionOf),
     ...(verdict ? detailsOf("Intended architecture, as read from the docs", verdict.intendedArchitecture.map((line) => `- ${line}`)) : []),
     "",
-    `<sub>Reviewed via ${cliNameOf(reviewer)} (${reviewerModel})${harness ? ` · PR by ${cliNameOf(harness)}` : ""} · head ${headSha.slice(0, 7)} · ${scopeReason}${scopeNotes.length ? ` · ${scopeNotes.join(" · ")}` : ""}${verdict?.readRepo === false ? ` · ${diffOnlyMark}` : ""}${reviewerUsage ? ` · reviewer cost ${costTextOf(reviewerUsage)}` : ""}${cost ? ` · Anthropic tester cost $${cost.toFixed(2)}` : ""}</sub>`,
+    noTesters ? `<sub>Head ${headSha.slice(0, 7)} · Review did not run</sub>` : `<sub>Reviewed via ${cliNameOf(reviewer)} (${reviewerModel})${harness ? ` · PR by ${cliNameOf(harness)}` : ""} · head ${headSha.slice(0, 7)} · ${scopeReason}${scopeNotes.length ? ` · ${scopeNotes.join(" · ")}` : ""}${verdict?.readRepo === false ? ` · ${diffOnlyMark}` : ""}${reviewerUsage ? ` · reviewer cost ${costTextOf(reviewerUsage)}` : ""}${cost ? ` · Anthropic tester cost $${cost.toFixed(2)}` : ""}</sub>`,
   ]
   const body = lines.join("\n").replace(/\n{3,}/g, "\n\n")
   // the ledger goes last, after the collapsed sections (readers that drop those drop it too), and the cut leaves room for it

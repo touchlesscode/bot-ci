@@ -13,6 +13,7 @@ const tierOf = (value: unknown): RiskTier => (value === 0 || value === 1 || valu
 /** the main reviewer's final message → a normalized verdict; throws when there's no json object in it */
 export const verdictOf = (text: string): Verdict => {
   const raw = jsonObjectOf(text)
+  if (raw.verdict !== "pass" && raw.verdict !== "block") throw new Error("missing or invalid review verdict")
   const findings: Finding[] = (Array.isArray(raw.findings) ? raw.findings : [])
     .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
     .map((finding) => ({
@@ -26,7 +27,7 @@ export const verdictOf = (text: string): Verdict => {
     .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && typeof item.thread === "string" && statuses.has(String(item.status)))
     .map((item) => ({ thread: String(item.thread), status: item.status as ThreadFollowUp["status"], note: textOf(item.note) }))
   return {
-    verdict: raw.verdict === "block" ? "block" : "pass",
+    verdict: raw.verdict,
     earlier,
     summary: textOf(raw.summary, "(no summary)"),
     readRepo: raw.readRepo !== false,
