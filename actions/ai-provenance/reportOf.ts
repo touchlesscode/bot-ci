@@ -1,12 +1,13 @@
 import type { Attestation } from "./attestationOf.ts"
 import type { ProvenanceDecision, ProvenanceMode } from "./decideProvenance.ts"
-import type { BetaSignals, SecondLookVerdict } from "../second-look/betaScopeTypes.ts"
+import type { BetaSignals } from "../second-look/betaScopeTypes.ts"
+import type { GateVerdict } from "../second-look/secondLookVerdictOf.ts"
 import { betaLabel } from "../second-look/betaScopeNames.ts"
 
 const icons = { success: "✅", failure: "❌", neutral: "⚪", pending: "⏳" } as const
 
 /** the markdown job summary (and evaluate-mode check text): the outcome, then every input it was decided from */
-export const reportOf = ({ decision, mode, headSha, harnessSignals, attestation, beta, betaEnabled, verdict }: { decision: ProvenanceDecision; mode: ProvenanceMode; headSha: string; harnessSignals: string[]; attestation: Attestation; beta: BetaSignals; betaEnabled: boolean; verdict: SecondLookVerdict }) =>
+export const reportOf = ({ decision, mode, headSha, harnessSignals, attestation, beta, betaEnabled, verdict }: { decision: ProvenanceDecision; mode: ProvenanceMode; headSha: string; harnessSignals: string[]; attestation: Attestation; beta: BetaSignals; betaEnabled: boolean; verdict: GateVerdict }) =>
   [
     `### ${icons[decision.state]} AI Provenance: ${decision.title}`,
     "",

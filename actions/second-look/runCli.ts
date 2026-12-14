@@ -11,13 +11,14 @@ const maxStderrTailChars = 16 * 1024
  * keeping its stdout (capped). kills it after `timeoutMs`; never rejects for a
  * non-zero exit, only when it can't start.
  */
-export const runCli = ({ command, args, cwd, environment, input, timeoutMs }: {
+export const runCli = ({ command, args, cwd, environment, input, timeoutMs, quiet = false }: {
   command: string
   args: string[]
   cwd: string
   environment: Record<string, string>
   input: string
   timeoutMs: number
+  quiet?: boolean
 }) => new Promise<CliResult>((resolve, reject) => {
   const child = spawn(command, args, { cwd, env: environment, stdio: ["pipe", "pipe", "pipe"] })
   let stdout = ""
@@ -30,7 +31,7 @@ export const runCli = ({ command, args, cwd, environment, input, timeoutMs }: {
   }, timeoutMs)
   child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < maxStdoutChars) stdout += chunk.toString("utf8") })
   child.stderr.on("data", (chunk: Buffer) => {
-    process.stderr.write(chunk)
+    if (!quiet) process.stderr.write(chunk)
     stderrTail = (stderrTail + chunk.toString("utf8")).slice(-maxStderrTailChars)
   })
   child.on("error", (error) => { clearTimeout(timer); reject(error) })

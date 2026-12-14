@@ -1,0 +1,28 @@
+name: Qualify Neuralwatt for Second Look
+description: Run the fixed synthetic tester and reviewer qualification for both candidates.
+inputs:
+  api-key:
+    description: Neuralwatt API key from the Second Look repository.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+    - shell: bash
+      run: npm install --global --no-audit --no-fund --loglevel=error @openai/codex
+    - shell: bash
+      run: |
+        sudo -n apt-get install -y -qq --no-install-recommends bubblewrap \
+          || { sudo -n apt-get update -qq && sudo -n apt-get install -y -qq --no-install-recommends bubblewrap; }
+        codex --version
+        codex sandbox -- true
+    - shell: bash
+      env:
+        SECOND_LOOK_NEURALWATT_API_KEY: ${{ inputs.api-key }}
+      run: |
+        # An anonymous pipe keeps the key out of the Node process environment and sandbox files.
+        exec 3< <(printf '%s' "$SECOND_LOOK_NEURALWATT_API_KEY")
+        unset SECOND_LOOK_NEURALWATT_API_KEY
+        exec node "$GITHUB_ACTION_PATH/../second-look/qualifyNeuralwatt.ts" <&3 3<&-

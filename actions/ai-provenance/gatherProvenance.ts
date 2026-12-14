@@ -1,16 +1,34 @@
 import { betaLabel } from "../second-look/betaScopeNames.ts"
-import type { BetaSignals, SecondLookVerdict } from "../second-look/betaScopeTypes.ts"
-import { secondLookVerdictOf } from "../second-look/secondLookVerdictOf.ts"
+import type { BetaSignals, ReviewLike } from "../second-look/betaScopeTypes.ts"
+import { isUnavailableCheck } from "../second-look/isUnavailableCheck.ts"
+import { secondLookGateOf, type GateVerdict } from "../second-look/secondLookVerdictOf.ts"
+import { handoffReviewOf, type HandoffReview } from "./handoffReviewOf.ts"
 import { attestationOf, type Attestation, type CheckRun } from "./attestationOf.ts"
 import { everLabeledOf } from "./everLabeledOf.ts"
 import type { GithubCall } from "./githubOf.ts"
 import { harnessSignalsOf, type PullCommit } from "./harnessSignalsOf.ts"
 
-export type Gathered = { headSha: string; author?: string; harnessSignals: string[]; attestation: Attestation; beta: BetaSignals; verdict: SecondLookVerdict }
+export type Gathered = { headSha: string; author?: string; harnessSignals: string[]; attestation: Attestation; beta: BetaSignals; verdict: GateVerdict; handoffReview?: HandoffReview }
 
 type Pull = { head?: { sha?: string }; user?: { login?: string }; labels?: { name?: string }[] }
 
 const maxCommitPages = 3
+const maxEvidencePages = 10
+
+const completePagesOf = async <T>(github: GithubCall, path: string, first: T[] | undefined, itemsOf: (json: unknown) => T[] | undefined) => {
+  if (!first || first.length < 100) return first
+  const all = [...first]
+  for (let page = 2; page <= maxEvidencePages; page += 1) {
+    const result = await github("GET", `${path}&page=${page}`)
+    const items = result.status === 200 ? itemsOf(result.json) : undefined
+    if (!items) return undefined
+    all.push(...items)
+    if (items.length < 100) return all
+  }
+}
+
+const checksOf = (json: unknown) => (json as { check_runs?: CheckRun[] } | null)?.check_runs
+const reviewsOf = (json: unknown): ReviewLike[] | undefined => Array.isArray(json) ? json : undefined
 
 /**
  * everything AI Provenance decides from, read fresh for the pr's current head
@@ -34,13 +52,22 @@ export const gatherProvenance = async ({ github, repository, number, appSlug, ap
     if (batch.length < 100) break
   }
 
-  const checks = await github("GET", `/repos/${repository}/commits/${headSha}/check-runs?filter=all&per_page=100`)
-  const checkRuns: CheckRun[] = checks.status === 200 ? ((checks.json as { check_runs?: CheckRun[] }).check_runs ?? []) : []
+  const checksPath = `/repos/${repository}/commits/${headSha}/check-runs?filter=all&per_page=100`
+  const checksResponse = await github("GET", checksPath)
+  const firstChecks = checksResponse.status === 200 ? checksOf(checksResponse.json) : undefined
+  const scope = { repository, number, trustedSlug: appSlug, appId }
+  const reviewsPath = `/repos/${repository}/pulls/${number}/reviews?per_page=100`
+  const reviewsResponse = await github("GET", reviewsPath)
+  const firstReviews = reviewsResponse.status === 200 ? reviewsOf(reviewsResponse.json) : undefined
+  const handoff = firstChecks?.some((run) => isUnavailableCheck(run, { ...scope, headSha }))
+  const [completeChecks, completeReviews] = handoff ? await Promise.all([
+    completePagesOf(github, checksPath, firstChecks, checksOf),
+    completePagesOf(github, reviewsPath, firstReviews, reviewsOf),
+  ]) : []
+  const checkRuns = completeChecks ?? firstChecks ?? []
+  const reviews = completeReviews ?? firstReviews ?? []
   const attestation = attestationOf(checkRuns, headSha, { appSlug, appId })
-
-  const reviewsResponse = await github("GET", `/repos/${repository}/pulls/${number}/reviews?per_page=100`)
-  const reviews = reviewsResponse.status === 200 ? (reviewsResponse.json as { user?: { login?: string }; state?: string; commit_id?: string }[]).map((review) => ({ user: review.user?.login ?? "", state: review.state ?? "", commit_id: review.commit_id ?? "" })) : []
-  const verdict = secondLookVerdictOf(checkRuns.map((run) => ({ name: run.name, conclusion: run.conclusion, head_sha: run.head_sha, app_slug: run.app?.slug, external_id: run.external_id })), reviews, headSha)
+  const { verdict, unavailableCheck, previouslyApproved } = secondLookGateOf(checkRuns, reviews, headSha, scope)
 
   const events = await github("GET", `/repos/${repository}/issues/${number}/events?per_page=100`)
   const recorded = events.status === 200 && everLabeledOf(events.json as { event?: string; label?: { name?: string } }[], betaLabel)
@@ -52,5 +79,11 @@ export const gatherProvenance = async ({ github, repository, number, appSlug, ap
   }
   const beta: BetaSignals = { attestationLane: attestation.attested ? attestation.lane : undefined, repoProperty, labels: (pull.labels ?? []).map((label) => label.name ?? ""), recorded }
 
-  return { headSha, author: pull.user?.login, harnessSignals: harnessSignalsOf({ commits, author: pull.user?.login }), attestation, beta, verdict }
+  const author = pull.user?.login
+  const gathered: Gathered = { headSha, author, harnessSignals: harnessSignalsOf({ commits, author }), attestation, beta, verdict }
+  if (!unavailableCheck) return gathered
+  if ((unavailableCheck.output?.summary ?? unavailableCheck.summary)?.includes("second-look-handoff-restricted")) return { ...gathered, handoffReview: "restricted" }
+  if (!completeChecks || !completeReviews) return { ...gathered, handoffReview: "pending" }
+  const handoffReview = await handoffReviewOf({ github, repository, headSha, author, completedAt: unavailableCheck.completed_at, reviews, previouslyApproved })
+  return { ...gathered, handoffReview }
 }

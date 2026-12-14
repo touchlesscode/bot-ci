@@ -17,8 +17,6 @@ export const spendSettings = {
   smallModel: "claude-sonnet-5-5",
   /** SECOND_LOOK_SMALL_MAX_LINES: ~400 changed lines is where review quality is known to drop off, so past it the larger model reviews */
   smallMaxLines: 400,
-  /** SECOND_LOOK_OUTAGE_RED: a provider refusing on credit, quota or its key closes the check red and fails the run */
-  outageRed: true,
 } as const
 
 /** a variable that turns its switch off */

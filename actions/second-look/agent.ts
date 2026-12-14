@@ -36,6 +36,7 @@ import { targetOf } from "./targetOf.ts"
 import { prepareAuth } from "./prepareAuth.ts"
 import { redactedReportOf } from "./redactedReportOf.ts"
 import { crashedReportOf, reportOf, skippedReportOf } from "./reportOf.ts"
+import { neuralwattModelOf, runNeuralwatt } from "./runNeuralwatt.ts"
 import { runCli } from "./runCli.ts"
 import { reportSchema } from "./schemas.ts"
 import type { AgentReport, Family } from "./types.ts"
@@ -46,9 +47,14 @@ const maxPromptDiffChars = 60_000
 const accessLineOf = (access: DashAccess, previews: PreviewsFile | undefined) =>
   access.signedIn || previews?.signIn?.status === "failed" || previews?.previews.some((preview) => /dash/i.test(preview.label)) ? access.line : undefined
 
-const test = async (family: Family, model: string, access: DashAccess, previews: PreviewsFile | undefined, inputs: string): Promise<AgentReport> => {
+const testerTools = { prepareAuth, runCli, runNeuralwatt, readFallbackKey: () => readFileSync(0, "utf8").trim() }
+
+/** Run one tester slot, keeping prior provider refusals when a fallback takes over. */
+export const runTester = async (family: Family, model: string, access: DashAccess, previews: PreviewsFile | undefined, inputs: string, tools = testerTools): Promise<AgentReport> => {
+  const fallbackModel = family === "openai" ? neuralwattModelOf() : undefined
+  const fallbackKey = fallbackModel ? tools.readFallbackKey() : ""
   const key = process.env.SECOND_LOOK_API_KEY ?? ""
-  if (!key) return skippedReportOf(family, model, `no ${family} key: set the SECOND_LOOK_${family.toUpperCase()}_API_KEY org secret`)
+  if (!key && !fallbackKey) return skippedReportOf(family, model, `no ${family} key: set the SECOND_LOOK_${family.toUpperCase()}_API_KEY org secret`)
   const temporary = process.env.RUNNER_TEMP ?? "/tmp"
   const { repository, pull } = targetOf()
   const diffDirectory = process.env.SECOND_LOOK_DIFF_DIRECTORY
@@ -61,7 +67,8 @@ const test = async (family: Family, model: string, access: DashAccess, previews:
   writeFileSync(diffPath, diff)
   writeFileSync(schemaPath, JSON.stringify(reportSchema))
   const capped = cappedDiffOf(diff, maxPromptDiffChars)
-  const prompt = agentPromptOf({
+  const promptOf = (service?: "neuralwatt") => agentPromptOf({
+    service,
     family,
     repository,
     pull,
@@ -72,7 +79,23 @@ const test = async (family: Family, model: string, access: DashAccess, previews:
     previews,
     access,
   })
-  const { keyFile, extraEnvironment } = prepareAuth({ family, key, directory: join(temporary, "second-look-auth") })
+  const deadline = Date.now() + 35 * 60_000
+  const fallback = async (prior?: AgentReport): Promise<AgentReport> => {
+    if (!fallbackKey || !fallbackModel) return prior ?? skippedReportOf(family, model, "No configured tester")
+    const result = await tools.runNeuralwatt({
+      role: "tester", key: fallbackKey, model: fallbackModel, prompt: promptOf("neuralwatt"),
+      cwd: process.cwd(), timeoutMs: Math.min(25 * 60_000, deadline - Date.now()),
+    })
+    const report = result.error
+      ? crashedReportOf(family, fallbackModel, result.error)
+      : reportOf({ family, model: fallbackModel, text: result.text })
+    return {
+      ...report, service: "neuralwatt", providerError: result.providerError,
+      priorServiceFailures: prior?.providerError ? [{ service: "openai", error: prior.providerError }] : [],
+    }
+  }
+  if (!key) return fallback()
+  const { keyFile, extraEnvironment } = tools.prepareAuth({ family, key, directory: join(temporary, "second-look-auth") })
   const { command, args } = cliCommandOf({
     family,
     role: "tester",
@@ -87,17 +110,17 @@ const test = async (family: Family, model: string, access: DashAccess, previews:
     codexSandbox: process.env.SECOND_LOOK_CODEX_SANDBOX,
   })
   const timeoutMinutes = Number(process.env.SECOND_LOOK_TIMEOUT_MINUTES) || 25
-  const result = await runCli({ command, args, cwd: process.cwd(), environment: childEnvironmentOf(process.env, extraEnvironment), input: prompt, timeoutMs: timeoutMinutes * 60_000 })
+  const result = await tools.runCli({ command, args, cwd: process.cwd(), environment: childEnvironmentOf(process.env, extraEnvironment), input: promptOf(), timeoutMs: Math.min(30, timeoutMinutes) * 60_000 })
   const { text, costUsd } = finalMessageOf({ family, stdout: result.stdout, outputPath })
   const usage = usageOf({ family, stdout: result.stdout, stderrTail: result.stderrTail })
   console.log(costLineOf({ role: "tester", family, model, usage }))
   const withUsage = (report: AgentReport): AgentReport => (usage.tokensUsed === undefined ? report : { ...report, tokensUsed: usage.tokensUsed })
   // Provider errors can include JSON, even when no tester report exists.
   const refused = providerErrorOf(family, cliErrorTextOf({ family, stdout: result.stdout, stderrTail: result.stderrTail, code: result.code }))
-  if (refused) return withUsage({ ...crashedReportOf(family, model, `the ${family} tester didn't test: ${providerErrorLineOf(refused)}`), providerError: refused })
+  if (refused) return fallback(withUsage({ ...crashedReportOf(family, model, `the ${family} tester didn't test: ${providerErrorLineOf(refused)}`), providerError: refused }))
   const crashed = (reason: string) => withUsage(crashedReportOf(family, model, reason))
-  if (result.timedOut) return crashed(`the ${family} tester ran out of time (${timeoutMinutes} minutes)`)
-  if (result.code !== 0 || !text.trim()) return crashed(`the ${family} tester exited ${result.code} without an answer`)
+  if (result.timedOut) return fallback(crashed(`the ${family} tester ran out of time (${timeoutMinutes} minutes)`))
+  if (result.code !== 0 || !text.trim()) return fallback(crashed(`the ${family} tester exited ${result.code} without an answer`))
   return withUsage(reportOf({ family, model, text, costUsd }))
 }
 
@@ -125,7 +148,7 @@ if (import.meta.main) {
   const secrets = access.signedIn ? access.secrets : []
   for (const value of secrets) console.log(`::add-mask::${value}`)
   console.log(access.line)
-  const tested = await test(family, model, access, previews, inputs).catch((error: Error) => crashedReportOf(family, model, `the ${family} tester crashed: ${error.message}`))
+  const tested = await runTester(family, model, access, previews, inputs).catch((error: Error) => crashedReportOf(family, model, `the ${family} tester crashed: ${error.message}`))
   const line = accessLineOf(access, previews)
   const report = redactedReportOf(line ? { ...tested, access: line } : tested, secrets)
   writeReport(report)

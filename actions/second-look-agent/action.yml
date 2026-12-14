@@ -1,6 +1,12 @@
 name: Second Look tester
 description: "One Second Look tester (Codex for openai, Claude Code for anthropic) in a snapshot of the PR's files from prepare's bundle: follows the PR's test plan by hand against its previews, canary packages or a sandbox build (never test suites; CI runs those), then uploads its report for the main reviewer. Gets no GitHub token for the PR's repo. Never fails the job."
 inputs:
+  neuralwatt-api-key:
+    description: "Optional fallback credential for the OpenAI tester slot and main reviewer"
+    required: false
+  neuralwatt-model:
+    description: "Pinned after the private qualification workflow passes. Blank disables the fallback."
+    required: false
   family:
     description: "openai or anthropic"
     required: true
@@ -26,14 +32,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/download-artifact@v6
-      with:
-        name: second-look-bundle
-        path: ${{ runner.temp }}/second-look-bundle
-    - shell: bash
-      env:
-        BUNDLE: ${{ runner.temp }}/second-look-bundle
-      run: tar -xzf "$BUNDLE/source.tar.gz" -C "$GITHUB_WORKSPACE"
     - uses: actions/setup-node@v6
       with:
         node-version: 24
@@ -47,9 +45,33 @@ runs:
         fi
         if [[ "$FAMILY" == "openai" ]]; then cli=@openai/codex; else cli=@anthropic-ai/claude-code; fi
         npm install --global --no-audit --no-fund --loglevel=error "$cli"
+    # Match qualification on this runner before extracting PR files. A missing
+    # sandbox disables just the optional fallback for this job.
+    - id: neuralwatt-sandbox
+      if: inputs.family == 'openai' && inputs.neuralwatt-model != ''
+      shell: bash
+      continue-on-error: true
+      run: |
+        sudo -n apt-get install -y -qq --no-install-recommends bubblewrap \
+          || { sudo -n apt-get update -qq && sudo -n apt-get install -y -qq --no-install-recommends bubblewrap; }
+        codex sandbox -- true
+    - uses: actions/download-artifact@v6
+      with:
+        name: second-look-bundle
+        path: ${{ runner.temp }}/second-look-bundle
     - shell: bash
-      run: node "$GITHUB_ACTION_PATH/../second-look/agent.ts"
       env:
+        BUNDLE: ${{ runner.temp }}/second-look-bundle
+      run: tar -xzf "$BUNDLE/source.tar.gz" -C "$GITHUB_WORKSPACE"
+    - shell: bash
+      run: |
+        # The child and the commands it runs must never inherit the fallback credential.
+        exec 3< <(printf '%s' "$SECOND_LOOK_NEURALWATT_API_KEY")
+        unset SECOND_LOOK_NEURALWATT_API_KEY
+        exec node "$GITHUB_ACTION_PATH/../second-look/agent.ts" <&3 3<&-
+      env:
+        SECOND_LOOK_NEURALWATT_API_KEY: ${{ steps.neuralwatt-sandbox.outcome == 'success' && inputs.neuralwatt-api-key || '' }}
+        SECOND_LOOK_NEURALWATT_MODEL: ${{ inputs.neuralwatt-model }}
         SECOND_LOOK_FAMILY: ${{ inputs.family }}
         SECOND_LOOK_API_KEY: ${{ inputs.api-key }}
         SECOND_LOOK_MODEL: ${{ inputs.model }}
