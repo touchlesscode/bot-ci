@@ -9,6 +9,10 @@ export type BetaReason = "attestation" | "repo" | "label" | "recorded"
 
 /** the slice of a github check run the gate reads; `app_slug` is a flattened `app.slug`, either works */
 export type CheckRunLike = {
+  id?: number
+  startedAt?: string
+  started_at?: string
+  title?: string
   name: string
   head_sha: string
   status?: string | null
@@ -21,7 +25,7 @@ export type CheckRunLike = {
 }
 
 /** the slice of a github pull request review the gate reads; `user` is a login or github's user object */
-export type ReviewLike = { user: string | { login?: string } | null; state: string; commit_id: string }
+export type ReviewLike = { id?: number; user: string | { login?: string } | null; state: string; commit_id: string; body?: string | null; reviewedHead?: string; submittedAt?: string; submitted_at?: string }
 
 /** second look's verdict on one head commit */
 export type SecondLookVerdict = "approved" | "changes_requested" | "pending"

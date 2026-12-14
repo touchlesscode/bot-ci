@@ -1,6 +1,9 @@
 import { redactedOf } from "./redactedOf.ts"
 import type { Family, ProviderError } from "./types.ts"
 
+// The published action runs independently of the relay. Include the provider's code in its check.
+const codexKeyRouteRefusal = "codex_byok_restricted_by_api_credit_promo"
+
 const providerName: Record<Family, string> = { anthropic: "Anthropic", openai: "OpenAI" }
 
 /**
@@ -29,6 +32,7 @@ const lineOf = (text: string, pattern: RegExp) => {
  * key the agent used
  */
 export const providerErrorOf = (family: Family, text: string): ProviderError | undefined => {
+  if (family === "openai" && text.includes(codexKeyRouteRefusal)) return { provider: providerName[family], family, kind: "configuration", message: codexKeyRouteRefusal }
   for (const { kind, pattern } of patterns) {
     if (pattern.test(text)) return { provider: providerName[family], family, kind, message: lineOf(text, pattern) }
   }
@@ -37,7 +41,7 @@ export const providerErrorOf = (family: Family, text: string): ProviderError | u
 
 /** one plain sentence for a person: "Anthropic refused the request: credit balance is too low (billing)" */
 export const providerErrorLineOf = (error: ProviderError) =>
-  `${error.provider} refused the request${error.message ? `: ${error.message.replace(/[.\s]+$/, "")}` : ""} (${error.kind === "auth" ? "API key or account" : "credit or quota"})`
+  `${error.provider} refused the request${error.message ? `: ${error.message.replace(/[.\s]+$/, "")}` : ""} (${error.kind === "configuration" ? "API credential configuration" : error.kind === "auth" ? "API key or account" : "credit or quota"})`
 
 /** codex's own error lines on stderr ("ERROR: …", "stream error: …", "unexpected status 401 …"), not the commands it ran */
 const codexErrorLine = /^\s*(\[[^\]]*\]\s*)?(error\b|stream error)|unexpected status \d{3}/i
