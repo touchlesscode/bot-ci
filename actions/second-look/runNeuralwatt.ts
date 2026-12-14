@@ -38,17 +38,31 @@ const ranCommand = (events: string) => events.split("\n").some(line => {
 })
 
 type Tool = { type?: string; name?: string }
-const commands = new Set(["exec_command", "shell_command", "shell"])
-const commandTool = (tool: Tool) => tool.type === "function" && commands.has(tool.name ?? "")
+const commandTool = (tool: Tool) => tool.type === "function" && tool.name === "exec_command"
 
-const hasCommandOutput = (input: (Tool & { call_id?: string; output?: unknown })[]) => {
+// Only describe the command. The pinned CLI owns the working directory, shell,
+// permission policy and defaults. Some models fill every optional field.
+const shell = {
+  type: "function", name: "exec_command", strict: true,
+  description: "Run a shell command in the current checkout. Use relative paths. The command and arguments form one string.",
+  parameters: { type: "object", properties: { cmd: { type: "string" } }, required: ["cmd"], additionalProperties: false },
+}
+
+const commandOutputOf = (input: (Tool & { call_id?: string; output?: unknown })[]) => {
   const ids = new Set<string>()
+  let outcome = "none"
   for (const item of input) {
     if (!item.call_id) continue
-    if (item.type === "function_call" && commands.has(item.name ?? "")) ids.add(item.call_id)
-    if (item.type === "function_call_output" && ids.has(item.call_id) && item.output != null) return true
+    if (item.type === "function_call" && item.name === shell.name) ids.add(item.call_id)
+    if (item.type !== "function_call_output" || !ids.has(item.call_id) || item.output == null) continue
+    // Diagnostic category only. Neither text nor model assertions authorize a report.
+    const sample = typeof item.output === "string" ? item.output.slice(0, 512) : ""
+    outcome = /process exited with code/i.test(sample) ? "exit"
+      : /sandbox|bwrap|denied|not permitted/i.test(sample) ? "sandbox"
+      : /no such file|not found/i.test(sample) ? "missing"
+      : /argument|invalid|failed to parse/i.test(sample) ? "arguments" : "other"
   }
-  return false
+  return outcome
 }
 
 /** The repository setting is enabled only for a qualified, pinned model. */
@@ -78,7 +92,9 @@ export const runNeuralwatt = async ({ key, model, prompt, role, cwd, timeoutMs }
   if (!key || !models.has(model) || !(timeoutMs > 0)) return { text: "", error: "Neuralwatt unavailable" }
   const started = Date.now()
   const session = randomBytes(32).toString("hex")
-  const home = mkdtempSync(join(tmpdir(), "review-session-"))
+  // The Linux sandbox launches its helper from CODEX_HOME. System /tmp can
+  // be a different mount inside the sandbox. Keep the isolated home on the runner.
+  const home = mkdtempSync(join(process.env.RUNNER_TEMP || tmpdir(), "review-session-"))
   const schema = join(home, "schema.json")
   const output = join(home, "answer.json")
   const controller = new AbortController()
@@ -86,6 +102,7 @@ export const runNeuralwatt = async ({ key, model, prompt, role, cwd, timeoutMs }
   let providerError: ProviderError | undefined
   let calls = 0
   let returnedOutput = false
+  let toolResult = "none"
   let executed = false
   let status = 0
   const server = createServer(async (req, res) => {
@@ -104,10 +121,13 @@ export const runNeuralwatt = async ({ key, model, prompt, role, cwd, timeoutMs }
       // Constraining the first token to a verdict can prevent tool calls. Supply
       // the contract in the prompt and enforce it locally after the session.
       if (data.text) delete data.text.format
-      if (calls > 0 && Array.isArray(data.input) && hasCommandOutput(data.input)) returnedOutput = true
+      if (calls > 0 && Array.isArray(data.input)) {
+        toolResult = commandOutputOf(data.input)
+        if (toolResult !== "none") returnedOutput = true
+      }
       const tools: Tool[] = Array.isArray(data.tools) ? data.tools : []
-      data.tools = tools.filter(tool => commandTool(tool) || returnedOutput && tool.type === "function" && tool.name === "write_stdin")
-      if (!data.tools.some(commandTool)) return reject(400)
+      if (!tools.some(commandTool)) return reject(400)
+      data.tools = [shell, ...tools.filter(tool => returnedOutput && tool.type === "function" && tool.name === "write_stdin")]
       data.tool_choice = returnedOutput ? "auto" : "required"
       calls++
       const response = await fetch(upstream, {
@@ -166,7 +186,7 @@ export const runNeuralwatt = async ({ key, model, prompt, role, cwd, timeoutMs }
   } catch {
     return { text: "", error: "Neuralwatt session failed", providerError }
   } finally {
-    console.log(JSON.stringify({ service: "neuralwatt", role, model, calls, status, executed, returnedOutput, ok, elapsedMs: Date.now() - started }))
+    console.log(JSON.stringify({ service: "neuralwatt", role, model, calls, status, executed, returnedOutput, toolResult, ok, elapsedMs: Date.now() - started }))
     clearTimeout(timer)
     controller.abort()
     server.close()
