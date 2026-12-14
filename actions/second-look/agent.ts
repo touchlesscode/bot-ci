@@ -17,7 +17,7 @@
  * writes $RUNNER_TEMP/second-look-report/second-look-<family>.json. the run's plan (fetchReviewPlan.ts, in the event file)
  * can skip the tester (a skipped run, or a re-review with no runnable change: a skipped report, no model) or give the
  * anthropic tester a smaller model. a provider refusing on credit, quota or its key (providerErrorOf.ts) is recorded as
- * the report's `providerError`, so the reviewer can fail the run instead of passing it off as a review.
+ * the report's `providerError`, so the reviewer can distinguish missing coverage from a test failure.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -92,15 +92,13 @@ const test = async (family: Family, model: string, access: DashAccess, previews:
   const usage = usageOf({ family, stdout: result.stdout, stderrTail: result.stderrTail })
   console.log(costLineOf({ role: "tester", family, model, usage }))
   const withUsage = (report: AgentReport): AgentReport => (usage.tokensUsed === undefined ? report : { ...report, tokensUsed: usage.tokensUsed })
-  const crashed = (reason: string) => {
-    // only the cli's own error output is searched, never the tester's answer, which can quote what the app under test said
-    const refused = providerErrorOf(family, cliErrorTextOf({ family, stdout: result.stdout, stderrTail: result.stderrTail, code: result.code }))
-    return withUsage(refused ? { ...crashedReportOf(family, model, `the ${family} tester didn't test: ${providerErrorLineOf(refused)}`), providerError: refused } : crashedReportOf(family, model, reason))
-  }
-  if (result.timedOut && !text.trim()) return crashed(`the ${family} tester ran out of time (${timeoutMinutes} minutes)`)
-  if (!text.trim()) return crashed(`the ${family} tester exited ${result.code} without an answer`)
-  const report = reportOf({ family, model, text, costUsd })
-  return report.status === "ran" ? withUsage(report) : crashed(report.summary)
+  // Provider errors can include JSON, even when no tester report exists.
+  const refused = providerErrorOf(family, cliErrorTextOf({ family, stdout: result.stdout, stderrTail: result.stderrTail, code: result.code }))
+  if (refused) return withUsage({ ...crashedReportOf(family, model, `the ${family} tester didn't test: ${providerErrorLineOf(refused)}`), providerError: refused })
+  const crashed = (reason: string) => withUsage(crashedReportOf(family, model, reason))
+  if (result.timedOut) return crashed(`the ${family} tester ran out of time (${timeoutMinutes} minutes)`)
+  if (result.code !== 0 || !text.trim()) return crashed(`the ${family} tester exited ${result.code} without an answer`)
+  return withUsage(reportOf({ family, model, text, costUsd }))
 }
 
 if (import.meta.main) {
@@ -131,6 +129,5 @@ if (import.meta.main) {
   const line = accessLineOf(access, previews)
   const report = redactedReportOf(line ? { ...tested, access: line } : tested, secrets)
   writeReport(report)
-  if (report.providerError) console.log(`::error title=Second Look provider outage::${report.summary}`)
-  else if (report.status !== "ran") console.log(`::warning title=Second Look::${report.summary}`)
+  if (report.status !== "ran") console.log(`::warning title=Second Look::${report.summary}`)
 }

@@ -20,6 +20,7 @@ export const crashedReportOf = (family: Family, model: string, reason: string): 
 export const reportOf = ({ family, model, text, costUsd }: { family: Family; model: string; text: string; costUsd?: number }): AgentReport => {
   try {
     const raw = jsonObjectOf(text)
+    if (typeof raw.summary !== "string" || !raw.summary.trim()) return crashedReportOf(family, model, "Missing tester summary")
     const replicated: ReplicatedStep[] = arrayOf(raw.replicated).map((step) => ({
       step: textOf(step.step),
       command: textOf(step.command),
@@ -28,7 +29,7 @@ export const reportOf = ({ family, model, text, costUsd }: { family: Family; mod
     }))
     const concerns: Concern[] = arrayOf(raw.concerns).map((concern) => ({ file: textOf(concern.file) || null, line: lineOf(concern.line), note: textOf(concern.note) }))
     const confidence = confidences.has(textOf(raw.confidence)) ? (textOf(raw.confidence) as AgentReport["confidence"]) : "low"
-    return { family, model, status: "ran", summary: textOf(raw.summary, "(no summary)"), confidence, replicated, concerns, ...(costUsd === undefined ? {} : { costUsd }) }
+    return { family, model, status: "ran", summary: raw.summary, confidence, replicated, concerns, ...(costUsd === undefined ? {} : { costUsd }) }
   } catch (error) {
     return crashedReportOf(family, model, `the ${family} tester's answer didn't parse: ${(error as Error).message}`)
   }
@@ -39,7 +40,11 @@ export const storedReportOf = (family: Family, text: string | undefined): AgentR
   if (!text) return skippedReportOf(family, "unknown", `the ${family} tester didn't report (its job was skipped, cancelled or failed before writing)`)
   try {
     const stored = JSON.parse(text) as AgentReport
-    return stored && stored.family === family ? redactedReportOf(stored) : skippedReportOf(family, "unknown", `the ${family} report is for another family`)
+    if (!stored || stored.family !== family) return skippedReportOf(family, "unknown", `the ${family} report is for another family`)
+    if (stored.status === "ran" && (!stored.summary?.trim() || stored.providerError || !confidences.has(stored.confidence))) {
+      return skippedReportOf(family, "unknown", `the ${family} tester returned an invalid report`)
+    }
+    return redactedReportOf(stored)
   } catch {
     return skippedReportOf(family, "unknown", `the ${family} report file isn't json`)
   }

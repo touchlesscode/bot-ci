@@ -9,7 +9,7 @@ import type { Family } from "./types.ts"
  * `codex login --with-api-key` into a private CODEX_HOME. returns the key file
  * and the variables the cli needs on top of the scrubbed environment.
  */
-export const prepareAuth = ({ family, key, directory }: { family: Family; key: string; directory: string }) => {
+export const prepareAuth = ({ family, key, directory }: { family: Family; key: string; directory: string }): { keyFile: string; extraEnvironment: Record<string, string> } => {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const keyFile = join(directory, `${family}.key`)
   if (family === "anthropic") {

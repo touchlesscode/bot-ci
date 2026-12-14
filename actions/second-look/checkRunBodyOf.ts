@@ -32,9 +32,10 @@ export const checkStartOf = ({ headSha, detailsUrl, requestedBy, betaEnabled = f
  * `outageRed` (SECOND_LOOK_OUTAGE_RED, on unless `off`) that closes the check red, "Didn't review", everywhere, because a
  * neutral check passes branch protection and reads as nothing wrong while nobody reviewed anything
  */
-export const checkEndOf = ({ verdict, error, betaEnabled, commentUrl, outage, outageRed = false }: { verdict?: Verdict; error?: string; betaEnabled: boolean; commentUrl?: string; outage?: ProviderError; outageRed?: boolean }) => {
+export const checkEndOf = ({ verdict, error, betaEnabled, commentUrl, outage, outageRed = false, noTesters = false }: { noTesters?: boolean; verdict?: Verdict; error?: string; betaEnabled: boolean; commentUrl?: string; outage?: ProviderError; outageRed?: boolean }) => {
   const link = commentUrl ? `\n\n[The review](${commentUrl})` : ""
   const notPassing = betaEnabled ? "failure" : "neutral"
+  if (noTesters) return { status: "completed", conclusion: "failure", output: { title: "No tester report", summary: `${error}${link}` } }
   if (!verdict && outage) return { status: "completed", conclusion: outageRed ? "failure" : "neutral", output: { title: `Didn't review: ${outage.provider} ${outage.kind === "configuration" ? "configuration refused" : outage.kind === "auth" ? "key refused" : "out of credit"}`, summary: `Second Look did not review this PR. ${providerErrorLineOf(outage)}. Nothing was checked, so this is not a pass. Ask again with \`@clanker-in-chief review this\` once it's fixed.${link}` } }
   if (error || !verdict) return { status: "completed", conclusion: "neutral", output: { title: "Couldn't review", summary: `${error ?? "no verdict"}${link}` } }
   if (verdict.verdict === "pass") return { status: "completed", conclusion: "success", output: { title: betaEnabled ? "Approved" : "No changes requested", summary: `${verdict.summary}${link}` } }

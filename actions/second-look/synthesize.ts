@@ -36,9 +36,8 @@
  * sandbox, a docs-only pr) posts a short comment review and closes the check green "Skipped: …" with no model. a
  * re-review gives the reviewer only the changes since the last reviewed head (with the whole diff on disk), and a small,
  * low-risk diff gets the smaller anthropic model. the reviewer's cost and model are logged (`second look cost:` line,
- * the job summary and the comment's footer). a provider refusing on credit, quota or its key (providerErrorOf.ts), the
- * reviewer's or a tester's, is an outage: the comment says plainly what didn't happen, the check closes red when the
- * reviewer refused, and the job exits 1 so the run is red too (Wrap Up then sees the comment and doesn't reply again).
+ * the job summary and the comment's footer). One tester report suffices when testing is planned. The reviewer
+ * can switch once on a provider refusal. The review records reduced coverage and which model actually reviewed.
  */
 import { summaryCarriedByReviewOf } from "./summaryCarriedByReviewOf.ts"
 import { execFileSync } from "node:child_process"
@@ -79,11 +78,12 @@ import { reviewBodyOf } from "./reviewBodyOf.ts"
 import { reviewEventOf } from "./reviewEventOf.ts"
 import { routeFindingsOf } from "./routeFindingsOf.ts"
 import { threadKeysLinkedOf } from "./threadKeysLinkedOf.ts"
-import type { EarlierThread, ProviderError, PullConversation } from "./types.ts"
+import type { EarlierThread, PullConversation } from "./types.ts"
 import { writeHeadFiles } from "./writeHeadFiles.ts"
 import { prepareAuth } from "./prepareAuth.ts"
 import { storedReportOf } from "./reportOf.ts"
 import { resolveLeftOpen } from "./resolveLeftOpen.ts"
+import { reviewWithFallback, type Reviewed } from "./reviewWithFallback.ts"
 import { reviewerFamilyOf } from "./reviewerFamilyOf.ts"
 import { isReviewPolicyPath, rulesOf, scopedRulesOf } from "./rulesOf.ts"
 import { withTestingRules } from "./withTestingRules.ts"
@@ -94,7 +94,7 @@ import { effectivePlanOf, planLineOf, planOf, smallModelOf } from "./fetchReview
 import { cliErrorTextOf, providerErrorLineOf, providerErrorOf } from "./providerErrorOf.ts"
 import { lastReviewOf } from "./reviewPlanOf.ts"
 import { spendSettings, switchOf } from "./spendSettings.ts"
-import { costLineOf, costTextOf, usageOf, type AgentUsage } from "./usageOf.ts"
+import { costLineOf, costTextOf, usageOf } from "./usageOf.ts"
 import { sendCheckRun } from "./sendCheckRun.ts"
 import { synthesisPromptOf } from "./synthesisPrompt.ts"
 import { labelEventsOf } from "./labelEventsOf.ts"
@@ -102,7 +102,7 @@ import { tierGatedVerdictOf } from "./tierGatedVerdictOf.ts"
 import { tierOverrideOf } from "./tierOverrideOf.ts"
 import { tierRestrictedAuthors } from "./riskTiers.ts"
 import { targetOf } from "./targetOf.ts"
-import type { Family, Finding, Verdict } from "./types.ts"
+import type { Family, Finding } from "./types.ts"
 import { verdictOf } from "./verdictOf.ts"
 import { standingLinesOf, withoutRepeatsOf } from "./withoutRepeatsOf.ts"
 
@@ -117,8 +117,6 @@ let smallModel = plan.anthropicModel
 /** the configured model, or the smaller anthropic one for a small, low-risk diff */
 const modelOf = (family: Family) => (family === "anthropic" && smallModel) || process.env[`SECOND_LOOK_${family.toUpperCase()}_MODEL`] || defaultModels[family]
 const outageRed = switchOf(process.env.SECOND_LOOK_OUTAGE_RED, spendSettings.outageRed)
-
-type Reviewed = { verdict?: Verdict; error?: string; outage?: ProviderError; usage?: AgentUsage }
 
 /** the main reviewer's verdict, or the reason there isn't one (with the provider's refusal when that's the reason), and what it cost */
 const review = async ({ reviewer, prompt }: { reviewer: Family; prompt: string }): Promise<Reviewed> => {
@@ -148,11 +146,10 @@ const review = async ({ reviewer, prompt }: { reviewer: Family; prompt: string }
   const usage = usageOf({ family: reviewer, stdout: result.stdout, stderrTail: result.stderrTail })
   console.log(costLineOf({ role: "reviewer", family: reviewer, model: modelOf(reviewer), usage }))
   // only the cli's own error output is searched, never the reviewer's answer, which can quote the pr's own error strings
-  const failed = (error: string): Reviewed => {
-    const outage = providerErrorOf(reviewer, cliErrorTextOf({ family: reviewer, stdout: result.stdout, stderrTail: result.stderrTail, code: result.code }))
-    return { error: outage ? providerErrorLineOf(outage) : error, ...(outage ? { outage } : {}), usage }
-  }
-  if (!text.trim()) return failed(result.timedOut ? `ran out of time (${timeoutMinutes} minutes)` : `exited ${result.code} without an answer`)
+  const outage = providerErrorOf(reviewer, cliErrorTextOf({ family: reviewer, stdout: result.stdout, stderrTail: result.stderrTail, code: result.code }))
+  if (outage) return { error: providerErrorLineOf(outage), outage, usage }
+  const failed = (error: string): Reviewed => ({ error, usage })
+  if (result.timedOut || result.code !== 0 || !text.trim()) return failed(result.timedOut ? `ran out of time (${timeoutMinutes} minutes)` : `exited ${result.code} without an answer`)
   try {
     return { verdict: verdictOf(text), usage }
   } catch (error) {
@@ -209,7 +206,7 @@ const main = async () => {
   if (incremental !== undefined) writeFileSync(sinceDiffPath, incremental.diff)
   const capped = cappedDiffOf(incremental?.diff ?? diff, maxPromptDiffChars)
   const harness = harnessOf(pull.body)
-  const reviewer = reviewerFamilyOf(harness, { anthropic: Boolean(keyOf("anthropic")), openai: Boolean(keyOf("openai")) })
+  const preferred = reviewerFamilyOf(harness, { anthropic: Boolean(keyOf("anthropic")), openai: Boolean(keyOf("openai")) })
   const postToken = process.env.SECOND_LOOK_POST_TOKEN || process.env.GITHUB_TOKEN || ""
   const appToken = process.env.GITHUB_TOKEN || postToken
   const checkToken = process.env.SECOND_LOOK_CHECKS_TOKEN || ""
@@ -251,10 +248,9 @@ const main = async () => {
   const settled = settledSpotsOf({ conversation, author, fingerprintAt })
   const reviewPaths = [...new Set([...changedPaths, ...(incremental?.changedPaths ?? []), ...conversation.threads.map((thread) => thread.path)])]
   const base = baseSnapshot(pull.base.sha)
-  const prompt = synthesisPromptOf({
+  const context = {
     repository,
     pull,
-    reviewer,
     harness,
     diff: capped.text,
     truncated: capped.truncated,
@@ -268,9 +264,17 @@ const main = async () => {
     rationaleAsked,
     earlier: earlierSectionOf({ threads, headFiles }),
     conversation: conversationDigestOf({ conversation, ownLogins: [posterLogin, appLogin], earlier: threads, ledger }),
+  }
+  const { reviewer, verdict: reviewed, error, outage, usage: reviewerUsage, note, noTesters } = await reviewWithFallback({
+    preferred,
+    configured: family => Boolean(keyOf(family)),
+    testers: plan.testers,
+    reports,
+    attempt: reviewer => {
+      console.log(`second look reviewer: ${reviewer} ${modelOf(reviewer)}${reviewer === "anthropic" && smallModel ? ` (smaller model: ${plan.modelReason})` : ""}`)
+      return review({ reviewer, prompt: synthesisPromptOf({ ...context, reviewer }) }).catch((failure: Error): Reviewed => ({ error: failure.message }))
+    },
   })
-  console.log(`second look reviewer: ${reviewer} ${modelOf(reviewer)}${reviewer === "anthropic" && smallModel ? ` (smaller model: ${plan.modelReason})` : ""}`)
-  const { verdict: reviewed, error, outage, usage: reviewerUsage } = await review({ reviewer, prompt }).catch((failure: Error): Reviewed => ({ error: failure.message }))
   const betaEnabled = betaEnabledOf(process.env.SECOND_LOOK_BETA_ENABLED)
   const warn = (line: string) => console.log(`::warning title=Second Look::${line}`)
   // a tier-restricted author's tier 1-2 pr is a block unless a tech lead overrode it; unreadable events mean no override
@@ -293,7 +297,8 @@ const main = async () => {
   if (leftOpen.length) console.log(`resolved ${leftOpen.length} thread(s) an earlier run called fixed: ${leftOpen.map((thread) => thread.comments[0]?.url ?? thread.id).join(", ")}`)
   const event = reviewEventOf({ verdict, betaEnabled })
   const headline = !verdict && outage ? "**Second Look: did not review**" : headlineOf({ verdict, open: stillOpenOf(followUps).length + standing.length, betaEnabled })
-  const commentReviewBody = reviewBodyOf({
+  const commentReviewBody = noTesters ? [headline, error].join("\n\n") : reviewBodyOf({
+    note,
     headline,
     summary: verdict ? [threadKeysLinkedOf(threads)(verdict.summary), ...(standing.length ? ["", ...standingLinesOf(standing)] : [])].join("\n") : outage ? outageLeadOf(outage) : error ? `Couldn't review: ${error}` : undefined,
     reviewer,
@@ -309,7 +314,7 @@ const main = async () => {
   // the reviewed head rides along for the next run's diff; a run without a verdict keeps the last one
   const summaryOf = ({ onDiff, reviewUrl, threaded }: { onDiff: ReadonlySet<Finding>; reviewUrl?: string; threaded?: ReadonlySet<Finding> }) => {
     const summaryOnly = verdict ? verdict.findings.filter((finding) => !onDiff.has(finding) && !inThreads.has(finding)) : []
-    return commentBodyOf({ rationaleAsked, verdict, error, reports, reviewer, reviewerModel: modelOf(reviewer), harness, headSha: pull.head.sha, scopeReason: betaEnabled ? "in Second Look's scope" : process.env.SECOND_LOOK_REQUESTED_BY ? `requested by @${process.env.SECOND_LOOK_REQUESTED_BY}` : "requested", onDiff, threaded, reviewUrl, followUps, betaEnabled, overriddenBy, standing, ledger: nextLedgerOf({ earlier: ledger, findings: summaryOnly, sha: pull.head.sha }), outage, reviewerUsage, plan: incremental !== undefined ? plan : { ...plan, review: "full" }, reviewed: verdict ? { sha: pull.head.sha, tier: verdict.tier } : lastReviewOf(carrier?.body), runId: process.env.GITHUB_RUN_ID })
+    return commentBodyOf({ note, noTesters, rationaleAsked, verdict, error, reports, reviewer, reviewerModel: modelOf(reviewer), harness, headSha: pull.head.sha, scopeReason: betaEnabled ? "in Second Look's scope" : process.env.SECOND_LOOK_REQUESTED_BY ? `requested by @${process.env.SECOND_LOOK_REQUESTED_BY}` : "requested", onDiff, threaded, reviewUrl, followUps, betaEnabled, overriddenBy, standing, ledger: nextLedgerOf({ earlier: ledger, findings: summaryOnly, sha: pull.head.sha }), outage, reviewerUsage, plan: incremental !== undefined ? plan : { ...plan, review: "full" }, reviewed: verdict ? { sha: pull.head.sha, tier: verdict.tier } : lastReviewOf(carrier?.body), runId: process.env.GITHUB_RUN_ID })
   }
   const reviewBody = inReview ? summaryOf({ onDiff: freshFindings, threaded: new Set([...freshFindings, ...inThreads]) }) : commentReviewBody
   const posted = await postReview({ token: postToken, repository, number: pull.number, commitId: pull.head.sha, event, comments: fresh.map(({ comment }) => comment), body: reviewBody })
@@ -331,7 +336,10 @@ const main = async () => {
   const carriedByReview = summaryCarriedByReviewOf({ event, posted })
   const body = carriedByReview ? reviewBody : summaryOf({ onDiff: reviewUrl ? freshFindings : new Set(), reviewUrl })
   console.log(body)
-  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${body}\n\n**Reviewer:** ${cliNameOf(reviewer)} ${modelOf(reviewer)}, cost ${costTextOf(reviewerUsage)}\n`)
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    const attribution = noTesters ? "" : `\n\n**Reviewer:** ${cliNameOf(reviewer)} ${modelOf(reviewer)}, cost ${costTextOf(reviewerUsage)}`
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${body}${attribution}\n`)
+  }
   const commentUrl = carriedByReview ? reviewUrl : await postStickyComment({ token: postToken, repository, number: pull.number, body, marker: commentMarker, author })
     .then((url) => {
       console.log(`second look comment: ${url}`)
@@ -342,12 +350,10 @@ const main = async () => {
       return undefined
     })
   const checkRunId = process.env.SECOND_LOOK_CHECK_RUN_ID
-  if (checkRunId && checkToken) await sendCheckRun({ token: checkToken, repository, id: checkRunId, body: checkEndOf({ verdict, error, betaEnabled, commentUrl, outage, outageRed }) })
+  if (checkRunId && checkToken) await sendCheckRun({ token: checkToken, repository, id: checkRunId, body: checkEndOf({ verdict, error, betaEnabled, commentUrl, outage, outageRed, noTesters }) })
     .catch((failure: Error) => console.log(`::warning title=Second Look::couldn't close the check: ${failure.message}`))
-  // a provider outage fails the run, so it shows red in the second-look repo's actions and to whoever watches it
-  const outages = [...(outage ? [outage] : []), ...reports.flatMap((report) => (report.providerError ? [report.providerError] : []))]
-  for (const each of outages) console.log(`::error title=Second Look provider outage::${providerErrorLineOf(each)} (${repository}#${pull.number})`)
-  if (outages.length && outageRed) process.exitCode = 1
+  if (outage) console.log(`::error title=Second Look provider outage::${providerErrorLineOf(outage)} (${repository}#${pull.number})`)
+  if (noTesters || (outage && outageRed)) process.exitCode = 1
   if (error) return console.log(`::warning title=Second Look::couldn't review: ${error}`)
   if (verdict?.verdict === "block") console.log("::warning title=Second Look::requested changes on this PR; see the comment.")
 }
