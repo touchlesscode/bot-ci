@@ -116,7 +116,7 @@ const reviewCheckOf = (output: string, marker: string, broken: boolean) => {
 }
 
 const qualifyCase = async (key: string, model: Model, role: 'tester' | 'reviewer', broken: boolean, run: typeof runNeuralwatt): Promise<Result> => {
-  const cwd = mkdtempSync(join(tmpdir(), 'second-look-qualification-'))
+  const cwd = mkdtempSync(join(process.env.RUNNER_TEMP || tmpdir(), 'second-look-qualification-'))
   const started = performance.now()
   try {
     const { base, marker } = fixtureOf(cwd, broken)
