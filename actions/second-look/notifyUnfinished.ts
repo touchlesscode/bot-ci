@@ -10,7 +10,8 @@
  *
  * env: SECOND_LOOK_POST_TOKEN (clanker-in-chief's PAT) or GITHUB_TOKEN (the app, issues + pull requests write),
  * SECOND_LOOK_REPOSITORY (validated by prepare), SECOND_LOOK_NUMBER, SECOND_LOOK_RESULT, SECOND_LOOK_STAGE,
- * GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID.
+ * GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID. SECOND_LOOK_EXPECTED_HEAD limits the reply to that live
+ * head and uses a conversation comment so an exact-head retry cannot clear a newer review request.
  */
 import { runMarkerOf } from "./commentBodyOf.ts"
 import { pullReviewsOf } from "./summaryCarrierOf.ts"
@@ -44,25 +45,35 @@ export const alreadyToldOf = async ({ token, repository, number, runId, now = Da
 
 /**
  * posts `body` on the pr with `postToken`: a comment review, or a plain comment when that's refused. returns how it
- * replied; throws when neither reply went through
+ * replied, or skips when an exact-head request no longer matches; throws when no reply went through
  */
-export const notifyUnfinished = async ({ postToken, repository, number, body, fetchImpl = fetch }: {
+export const notifyUnfinished = async ({ postToken, repository, number, body, expectedHead, fetchImpl = fetch }: {
   postToken: string
   repository: string
   number: number
   body: string
+  expectedHead?: string
   fetchImpl?: typeof fetch
 }) => {
+  const api = `https://api.github.com/repos/${repository}`
+  const headers = { authorization: `Bearer ${postToken}`, accept: "application/vnd.github+json" }
   const post = (path: string, payload: unknown) =>
-    fetchImpl(`https://api.github.com/repos/${repository}/${path}`, {
+    fetchImpl(`${api}/${path}`, {
       method: "POST",
-      headers: { authorization: `Bearer ${postToken}`, accept: "application/vnd.github+json", "content-type": "application/json" },
+      headers: { ...headers, "content-type": "application/json" },
       body: JSON.stringify(payload),
     })
-  const review = await post(`pulls/${number}/reviews`, { event: "COMMENT", body })
-  if (review.ok) return "review" as const
-  const comment = await post(`issues/${number}/comments`, { body })
-  if (!comment.ok) throw new Error(`replying answered ${review.status}, then ${comment.status}`)
+  let review: Response | undefined
+  if (expectedHead) {
+    const current = await fetchImpl(`${api}/pulls/${number}`, { headers }).catch(() => undefined)
+    const pull = current?.ok ? await current.json().catch(() => undefined) as { state?: string; head?: { sha?: string } } | undefined : undefined
+    if (pull?.state !== "open" || pull.head?.sha !== expectedHead) return "skipped" as const
+  } else {
+    review = await post(`pulls/${number}/reviews`, { event: "COMMENT", body })
+    if (review.ok) return "review" as const
+  }
+  const comment = await post(`issues/${number}/comments`, { body: expectedHead ? `This run was for commit \`${expectedHead.slice(0, 7)}\`.\n\n${body}` : body })
+  if (!comment.ok) throw new Error(`replying answered ${review ? `${review.status}, then ` : ""}${comment.status}`)
   return "comment" as const
 }
 
@@ -74,7 +85,8 @@ const main = async () => {
   if (await alreadyToldOf({ token: postToken, repository, number: Number(number), runId: process.env.GITHUB_RUN_ID ?? "" })) return console.log("second look: the reviewer already told the PR why this run ended, no second reply")
   const detailsUrl = `${process.env.GITHUB_SERVER_URL || "https://github.com"}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
   const body = unfinishedReplyOf({ result: process.env.SECOND_LOOK_RESULT || "failure", stage: process.env.SECOND_LOOK_STAGE || "review", detailsUrl })
-  const replied = await notifyUnfinished({ postToken, repository, number: Number(number), body })
+  const replied = await notifyUnfinished({ postToken, repository, number: Number(number), body, expectedHead: process.env.SECOND_LOOK_EXPECTED_HEAD })
+  if (replied === "skipped") return console.log("second look: the requested head is no longer current or couldn't be verified, skipping the reply")
   console.log(`second look: told ${repository}#${number} the run didn't finish${replied === "review" ? " (comment review)" : ""}`)
 }
 

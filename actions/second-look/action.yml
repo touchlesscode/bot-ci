@@ -34,6 +34,9 @@ inputs:
   beta-enabled:
     description: "prepare, synthesize: `true` when the relay dispatched this run for a PR in Second Look's scope. Then a pass approves and the check goes green or red; anything else is a normal run that never approves and whose check is never red"
     required: false
+  expected-head:
+    description: "prepare, abandon: the head an exact-head request expects to find on the PR"
+    required: false
   head-sha:
     description: "synthesize: the commit prepare bundled, so both look at the same one"
     required: false
@@ -120,6 +123,7 @@ runs:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         SECOND_LOOK_REPOSITORY: ${{ inputs.repository }}
         SECOND_LOOK_NUMBER: ${{ inputs.number }}
+        SECOND_LOOK_EXPECTED_HEAD: ${{ inputs.step == 'prepare' && inputs.expected-head || '' }}
         SECOND_LOOK_HEAD_SHA: ${{ inputs.head-sha }}
         SECOND_LOOK_ANSWERING: ${{ inputs.step == 'answer' }}
         SECOND_LOOK_EVENT_PATH: ${{ runner.temp }}/second-look-bundle/event.json
@@ -295,7 +299,7 @@ runs:
         SECOND_LOOK_REPOSITORY: ${{ inputs.repository }}
         SECOND_LOOK_CHECK_RUN_ID: ${{ inputs.check-run-id }}
         SECOND_LOOK_RESULT: ${{ inputs.result }}
-    - if: inputs.step == 'abandon' && inputs.result != 'cancelled' && inputs.repository != ''
+    - if: inputs.step == 'abandon' && inputs.result != 'cancelled' && inputs.repository != '' && (inputs.github-token != '' || inputs.post-token != '')
       shell: bash
       run: node "$GITHUB_ACTION_PATH/notifyUnfinished.ts"
       env:
@@ -303,5 +307,6 @@ runs:
         SECOND_LOOK_POST_TOKEN: ${{ inputs.post-token }}
         SECOND_LOOK_REPOSITORY: ${{ inputs.repository }}
         SECOND_LOOK_NUMBER: ${{ inputs.number }}
+        SECOND_LOOK_EXPECTED_HEAD: ${{ inputs.expected-head }}
         SECOND_LOOK_RESULT: ${{ inputs.result }}
         SECOND_LOOK_STAGE: ${{ inputs.stage }}

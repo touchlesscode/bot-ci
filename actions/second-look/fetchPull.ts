@@ -4,6 +4,7 @@
  * pull_request event (targetOf.ts reads it), so every later step sees the same pr. it refuses
  * repos outside the run's own org, prs that aren't open, and prs that change over 5,000 lines (the last two only
  * for a review: SECOND_LOOK_ANSWERING=true, answering a question, takes any pr in the org).
+ * SECOND_LOOK_EXPECTED_HEAD makes Prepare refuse a PR that no longer has the requested head.
  * with SECOND_LOOK_HEAD_SHA (what
  * prepare checked out), a pr that has moved on since is still reviewed at that commit.
  *
@@ -23,10 +24,12 @@ import { defaultPlan, fetchReviewPlan, planLineOf } from "./fetchReviewPlan.ts"
 import type { PullRequest } from "./types.ts"
 
 /** why second look won't look at this pr; undefined when it will. `answering` a question works on any pr in the org, closed or big */
-export const refusalOf = ({ repository, owner, pull, answering = false }: { repository: string; owner: string; pull?: PullRequest; answering?: boolean }) => {
+export const refusalOf = ({ repository, owner, pull, answering = false, expectedHead }: { repository: string; owner: string; pull?: PullRequest; answering?: boolean; expectedHead?: string }) => {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) return `"${repository}" isn't an owner/name repository`
   if (repository.split("/")[0].toLowerCase() !== owner.toLowerCase()) return `${repository} isn't in ${owner}`
   if (answering) return undefined
+  if (expectedHead && !/^[a-f0-9]{40}$/.test(expectedHead)) return "The expected PR head must be a full commit SHA"
+  if (pull && expectedHead && pull.head?.sha !== expectedHead) return `${repository}#${pull.number} is no longer at the requested head ${expectedHead.slice(0, 7)}`
   if (pull && pull.state !== "open") return `${repository}#${pull.number} is ${pull.state ?? "not open"}`
   const over = pull ? overLimitOf(pull) : undefined
   if (pull && over !== undefined) return `${repository}#${pull.number} changes ${over} lines, over the ${maxChangedLines} second look will review`
@@ -53,7 +56,7 @@ const main = async () => {
     throw new Error(`reading ${repository}#${number}: ${error.message}`)
   })) as PullRequest
   const answering = process.env.SECOND_LOOK_ANSWERING === "true"
-  const refusal = refusalOf({ repository, owner, pull: fetched, answering })
+  const refusal = refusalOf({ repository, owner, pull: fetched, answering, expectedHead: process.env.SECOND_LOOK_EXPECTED_HEAD })
   if (refusal) throw new Error(refusal)
   const headSha = process.env.SECOND_LOOK_HEAD_SHA
   if (headSha && headSha !== fetched.head.sha) console.log(`::notice title=Second Look::${repository}#${number} moved to ${fetched.head.sha.slice(0, 7)} after this run started; reviewing ${headSha.slice(0, 7)}`)
