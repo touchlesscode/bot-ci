@@ -183,6 +183,7 @@ export const outputLinesOf = (plan: CheckPlan) => [
   `skip=${plan.skip}`,
   `reason=${plan.reason}`,
   ...(plan.skip ? [] : [
+    `action-node=${process.execPath}`,
     `package-manager=${plan.packageManager}`,
     `nx=${plan.nx}`,
     `pnpm-version=${plan.pnpmVersion ?? ""}`,

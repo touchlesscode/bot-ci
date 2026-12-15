@@ -11,7 +11,14 @@ phase="${1:-}"
 
 if [[ "$phase" == install ]]; then
   echo "::group::install"
-  if ! bash -c "$INSTALL"; then
+  install_packages() {
+    if [[ -n "${PACKAGES_RETRY_TOKEN:-}" ]]; then
+      "$BOT_CI_NODE" "$(dirname "$0")/installWithRetry.ts"
+    else
+      bash -c "$INSTALL"
+    fi
+  }
+  if ! install_packages; then
     echo "::endgroup::"
     echo "| install | failed |" >> "$summary"
     echo "::error::Build: install failed ($INSTALL)"
@@ -25,7 +32,7 @@ if [[ "$phase" == install ]]; then
 fi
 
 [[ "$phase" == checks ]] || { echo "usage: runChecks.sh install|checks" >&2; exit 2; }
-unset NODE_AUTH_TOKEN
+unset NODE_AUTH_TOKEN PACKAGES_RETRY_TOKEN
 
 if [[ -n "${POSTINSTALL:-}" ]]; then
   echo "::group::postinstall"

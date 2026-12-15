@@ -89,6 +89,8 @@ The install step gets the org secret `PACKAGES_READ_TOKEN` (a classic PAT with o
   - a `packageManager` that isn't a plain `name@version`.
 - Yarn and bun installs don't get the token (their installs run repo code), so they only see packages that list the repo under the package's Actions access.
 
+If GitHub Packages rejects the shared token with a 401 or 403, Build and E2E retry the same guarded install once with the repository's job token. If both fail, check **Package settings → Manage Actions access** for each private package and ask an org owner to check `PACKAGES_READ_TOKEN`. A missing shared token means the job token is used from the start.
+
 ## Previews
 <!-- owner: preview-urls -->
 
