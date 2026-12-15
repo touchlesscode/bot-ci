@@ -91,6 +91,8 @@ The install step gets the org secret `PACKAGES_READ_TOKEN` (a classic PAT with o
 
 If GitHub Packages rejects the shared token with a 401 or 403, Build and E2E retry the same guarded install once with the repository's job token. If both fail, check **Package settings → Manage Actions access** for each private package and ask an org owner to check `PACKAGES_READ_TOKEN`. A missing shared token means the job token is used from the start.
 
+Look for `bot-ci-packages=fallback` in the install log when the job token recovered the build. The value `denied` means both credentials were rejected. The value `single-denied` means there was only one distinct credential to try. Rerun the failed job on the same commit after access is repaired.
+
 ## Previews
 <!-- owner: preview-urls -->
 
