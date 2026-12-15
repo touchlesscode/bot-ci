@@ -64,7 +64,8 @@ runs:
       env:
         BOT_CI_NODE: ${{ steps.plan.outputs.action-node }}
       run: '"$BOT_CI_NODE" "$GITHUB_ACTION_PATH/npmrcGuard.ts"'
-    - if: steps.plan.outputs.skip != 'true'
+    - name: Install dependencies
+      if: steps.plan.outputs.skip != 'true'
       shell: bash
       env:
         BOT_CI_NODE: ${{ steps.plan.outputs.action-node }}
