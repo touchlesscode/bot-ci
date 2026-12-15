@@ -4,7 +4,7 @@ inputs:
   github-token:
     required: true
   packages-token:
-    description: "PACKAGES_READ_TOKEN: a read:packages classic PAT for @touchlesscode/*, given only to a scripts-off pnpm/npm install after npmrcGuard. empty falls back to github-token"
+    description: "PACKAGES_READ_TOKEN: a read:packages classic PAT for @touchlesscode/*, given only to a scripts-off pnpm/npm install after npmrcGuard. Falls back to github-token if missing or rejected by GitHub Packages"
     required: false
     default: ""
   previews:
@@ -35,7 +35,9 @@ runs:
   steps:
     - uses: actions/setup-node@v6
       with:
-        node-version: 24
+        # The action's TypeScript entry points require import.meta.main. Keep this
+        # executable for them even after the repo selects its own Node on PATH.
+        node-version: '>=24.2.0 <25'
     - id: plan
       shell: bash
       run: node "$GITHUB_ACTION_PATH/planChecks.ts"
@@ -59,12 +61,16 @@ runs:
     - id: guard
       if: steps.plan.outputs.skip != 'true' && steps.plan.outputs.packages-token == 'true' && inputs.packages-token != ''
       shell: bash
-      run: node "$GITHUB_ACTION_PATH/npmrcGuard.ts"
+      env:
+        BOT_CI_NODE: ${{ steps.plan.outputs.action-node }}
+      run: '"$BOT_CI_NODE" "$GITHUB_ACTION_PATH/npmrcGuard.ts"'
     - if: steps.plan.outputs.skip != 'true'
       shell: bash
       env:
+        BOT_CI_NODE: ${{ steps.plan.outputs.action-node }}
         INSTALL: ${{ steps.plan.outputs.install }}
         NODE_AUTH_TOKEN: ${{ steps.guard.outcome == 'success' && inputs.packages-token || inputs.github-token }}
+        PACKAGES_RETRY_TOKEN: ${{ steps.guard.outcome == 'success' && inputs.github-token || '' }}
       run: bash "$GITHUB_ACTION_PATH/runChecks.sh" install
     - if: steps.plan.outputs.skip != 'true' && inputs.e2e-previews == ''
       shell: bash
@@ -76,19 +82,21 @@ runs:
     - if: ${{ !cancelled() && steps.plan.outputs.skip != 'true' && inputs.e2e-previews == '' }}
       shell: bash
       env:
+        BOT_CI_NODE: ${{ steps.plan.outputs.action-node }}
         BOT_CI_COVERAGE: ${{ inputs.coverage }}
         BOT_CI_COVERAGE_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         BOT_CI_PATCH_COVERAGE_REPOS: ${{ inputs.patch-coverage-repos }}
-      run: node "$GITHUB_ACTION_PATH/../coverage/coverageGate.ts"
+      run: '"$BOT_CI_NODE" "$GITHUB_ACTION_PATH/../coverage/coverageGate.ts"'
     - id: bundle
       if: steps.plan.outputs.skip != 'true' && github.event_name == 'pull_request' && inputs.previews == 'true' && inputs.e2e-previews == ''
       shell: bash
       env:
+        BOT_CI_NODE: ${{ steps.plan.outputs.action-node }}
         NODE_AUTH_TOKEN: ${{ inputs.github-token }}
         BOT_CI_NX: ${{ steps.plan.outputs.nx }}
         BOT_CI_PACKAGE_MANAGER: ${{ steps.plan.outputs.package-manager }}
         BOT_CI_PREVIEWS_DIRECTORY: ${{ runner.temp }}/bot-ci-previews
-      run: node "$GITHUB_ACTION_PATH/bundlePreviews.ts"
+      run: '"$BOT_CI_NODE" "$GITHUB_ACTION_PATH/bundlePreviews.ts"'
     - if: steps.bundle.outputs.previews == 'true'
       uses: actions/upload-artifact@v5
       with:
@@ -100,13 +108,14 @@ runs:
     - if: steps.plan.outputs.skip != 'true' && inputs.e2e-previews != ''
       shell: bash
       env:
+        BOT_CI_NODE: ${{ steps.plan.outputs.action-node }}
         POSTINSTALL: ${{ steps.plan.outputs.postinstall }}
         BOT_CI_PACKAGE_MANAGER: ${{ steps.plan.outputs.package-manager }}
         BOT_CI_E2E_PREVIEWS: ${{ inputs.e2e-previews }}
       run: |
         unset NODE_AUTH_TOKEN
         if [[ -n "$POSTINSTALL" ]]; then bash -c "$POSTINSTALL"; fi
-        node "$GITHUB_ACTION_PATH/../e2e/runE2e.ts"
+        "$BOT_CI_NODE" "$GITHUB_ACTION_PATH/../e2e/runE2e.ts"
     - if: ${{ !cancelled() && steps.plan.outputs.skip != 'true' && inputs.e2e-previews != '' }}
       uses: actions/upload-artifact@v5
       with:
