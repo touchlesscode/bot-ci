@@ -150,7 +150,7 @@ export const secretNamesOf = (packageJson: unknown) => {
 }
 
 /** the bulk-upload payload, or the names that are missing from the repo's secrets */
-export const secretPayloadOf = (names: string[], available: Record<string, string | undefined>) => {
+export const secretPayloadOf = (names: string[], available: Record<string, string | undefined>): { missing: string[] } | { payload: Record<string, string> } => {
   const missing = names.filter((name) => !available[name])
   return missing.length ? { missing } : { payload: Object.fromEntries(names.map((name) => [name, available[name] as string])) }
 }

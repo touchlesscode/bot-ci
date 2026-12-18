@@ -11,7 +11,7 @@ export type BetaReason = "attestation" | "repo" | "label" | "recorded"
 export type CheckRunLike = {
   id?: number
   startedAt?: string
-  started_at?: string
+  started_at?: string | null
   completed_at?: string | null
   title?: string
   name: string
